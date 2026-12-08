@@ -80,7 +80,8 @@ export function Avatar({ name, size = 18 }: { name?: string | null; size?: numbe
       />
     );
   }
-  const hash = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  let hash = 7;
+  for (const c of name) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
   return (
     <span
       title={name}

@@ -26,15 +26,13 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const theme = useTheme();
   const router = useRouter();
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as {
-    assignee?: string;
-    view?: string;
-    project?: string;
-  };
+  const search: { assignee?: string; view?: string; project?: string } = useSearch({
+    strict: false,
+  });
   const onList = router.state.location.pathname === `/${workspace.slug}`;
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   // Counts are aggregated live queries: an issue changing updates one number, not a rescan.
-  const { data: mine = [] } = useLiveQuery({
+  const { data: mine } = useLiveQuery({
     query: (q) =>
       q
         .from({ i: sync.issues })
@@ -43,7 +41,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
         .select(({ i }) => ({ n: count(i.id) })),
   });
   const myOpen = mine[0]?.n ?? 0;
-  const { data: openPerProject = [] } = useLiveQuery({
+  const { data: openPerProject } = useLiveQuery({
     query: (q) =>
       q
         .from({ i: sync.issues })

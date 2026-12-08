@@ -19,7 +19,7 @@ async function devLogin(name: string) {
   });
   expect(res.status).toBe(200);
   const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
-  const { user } = (await res.json()) as { user: { id: string } };
+  const { user } = await res.json<{ user: { id: string } }>();
   return { cookie, userId: user.id };
 }
 
@@ -209,7 +209,7 @@ describe("MCP", () => {
     const rel = await callTool("add_relation", { workspace: ws.slug, issue: "REL-2", type: "blocked_by", other: "REL-1" });
     expect(rel.isError).toBeFalsy();
     const got = json(await callTool("get_issue", { workspace: ws.slug, issue: "REL-1" }));
-    expect(got.labels.map((l: { name: string }) => l.name).sort()).toEqual(["Bug", "backend"]);
+    expect(got.labels.map((l: { name: string }) => l.name).toSorted()).toEqual(["Bug", "backend"]);
     expect(got.relations).toEqual([{ type: "blocks", issue: { key: "REL-2", title: "Blocked", status: "backlog" } }]);
 
     const deleted = await callTool("delete_issue", { workspace: ws.slug, issue: "REL-1" });

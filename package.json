@@ -8,12 +8,13 @@
     "build": "pnpm --filter @quolo/app build",
     "test": "pnpm --filter @quolo/app test",
     "typecheck": "pnpm --filter @quolo/app typecheck",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check"
   },
   "devDependencies": {
     "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0"
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009"
   }
 }

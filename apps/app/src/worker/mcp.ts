@@ -39,6 +39,47 @@ const relationArgs = {
 
 class ToolError extends Error {}
 
+async function resolveAssignee(
+  run: <T>(op: WorkspaceOp) => Promise<T>,
+  me: string,
+  value: string | null | undefined,
+): Promise<string | null | undefined> {
+  if (value === undefined || value === null) return value;
+  if (value.toLowerCase() === "me") return me;
+  const members = await run<Member[]>({ op: "listMembers" });
+  const match =
+    members.find((m) => m.id === value) ??
+    members.find((m) => m.name.toLowerCase() === value.toLowerCase());
+  if (!match)
+    throw new ToolError(`No member "${value}". Members: ${members.map((m) => m.name).join(", ")}`);
+  return match.id;
+}
+
+async function resolveLabels(run: <T>(op: WorkspaceOp) => Promise<T>, names: string[]) {
+  const ids: string[] = [];
+  for (const name of names) {
+    const { label } = await run<{ label: Label }>({ op: "createLabel", input: { name } });
+    ids.push(label.id);
+  }
+  return ids;
+}
+
+/** Maps a relation phrased from `issue`'s side onto the stored direction. */
+async function relationInput(
+  run: <T>(op: WorkspaceOp) => Promise<T>,
+  a: { issue: string; type: "blocks" | "blocked_by" | "related" | "duplicate_of"; other: string },
+) {
+  const [{ issue }, { issue: other }] = await Promise.all([
+    run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue }),
+    run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.other }),
+  ]);
+  const type: RelationType =
+    a.type === "duplicate_of" ? "duplicate" : a.type === "blocked_by" ? "blocks" : a.type;
+  return a.type === "blocked_by"
+    ? { fromId: other.id, toId: issue.id, type }
+    : { fromId: issue.id, toId: other.id, type };
+}
+
 /**
  * Builds the MCP server for one request, bound to the authenticated user.
  * Every tool goes through the workspace Durable Object, so changes broadcast live to open UIs.
@@ -64,49 +105,6 @@ function createServer(env: Env, userId: string) {
       actor,
       run: <T>(op: WorkspaceOp) => stub.run(actor, op) as Promise<T>,
     };
-  }
-
-  async function resolveAssignee(
-    run: <T>(op: WorkspaceOp) => Promise<T>,
-    me: string,
-    value: string | null | undefined,
-  ): Promise<string | null | undefined> {
-    if (value === undefined || value === null) return value;
-    if (value.toLowerCase() === "me") return me;
-    const members = await run<Member[]>({ op: "listMembers" });
-    const match =
-      members.find((m) => m.id === value) ??
-      members.find((m) => m.name.toLowerCase() === value.toLowerCase());
-    if (!match)
-      throw new ToolError(
-        `No member "${value}". Members: ${members.map((m) => m.name).join(", ")}`,
-      );
-    return match.id;
-  }
-
-  async function resolveLabels(run: <T>(op: WorkspaceOp) => Promise<T>, names: string[]) {
-    const ids: string[] = [];
-    for (const name of names) {
-      const { label } = await run<{ label: Label }>({ op: "createLabel", input: { name } });
-      ids.push(label.id);
-    }
-    return ids;
-  }
-
-  /** Maps a relation phrased from `issue`'s side onto the stored direction. */
-  async function relationInput(
-    run: <T>(op: WorkspaceOp) => Promise<T>,
-    a: { issue: string; type: "blocks" | "blocked_by" | "related" | "duplicate_of"; other: string },
-  ) {
-    const [{ issue }, { issue: other }] = await Promise.all([
-      run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue }),
-      run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.other }),
-    ]);
-    const type: RelationType =
-      a.type === "duplicate_of" ? "duplicate" : a.type === "blocked_by" ? "blocks" : a.type;
-    return a.type === "blocked_by"
-      ? { fromId: other.id, toId: issue.id, type }
-      : { fromId: issue.id, toId: other.id, type };
   }
 
   const tool = <S extends z.ZodObject>(

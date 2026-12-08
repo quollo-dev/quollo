@@ -25,10 +25,23 @@ import type {
   Relation,
   RelationInput,
   Snapshot,
-  UpdateIssueInput,
 } from "../../shared/model";
 
 type SyncParams = Parameters<SyncConfig<any, string>["sync"]>[0];
+
+/**
+ * Commit a sync transaction. Nothing here waits for it to become visible (commits apply in
+ * order), but the receipt can reject: AbortError when cleanup abandons it, which is expected.
+ */
+function commit(sink: SyncParams) {
+  const receipt = sink.commit();
+  if (receipt !== true) {
+    receipt.catch((e: unknown) => {
+      if (!(e instanceof Error && e.name === "AbortError"))
+        console.error("[quolo] sync commit failed", e);
+    });
+  }
+}
 
 /**
  * One live connection to a workspace Durable Object, feeding six TanStack DB collections.
@@ -115,7 +128,7 @@ export class WorkspaceSync {
       },
       onUpdate: async ({ transaction }) => {
         for (const m of transaction.mutations) {
-          await this.mutate("updateIssue", { id: m.key, ...m.changes } as UpdateIssueInput);
+          await this.mutate("updateIssue", { id: m.key, ...m.changes });
         }
       },
       onDelete: async ({ transaction }) => {
@@ -225,7 +238,7 @@ export class WorkspaceSync {
   }
 
   search(query: string): Promise<Issue[]> {
-    return this.client.call("search", [query]) as Promise<Issue[]>;
+    return this.client.call<Issue[]>("search", [query]);
   }
 
   /** Called whenever `status` or `caughtUp` changes. */
@@ -270,9 +283,7 @@ export class WorkspaceSync {
         },
       },
       ...handlers,
-    } as unknown as Parameters<
-      typeof createCollection<EntityRow[E], string>
-    >[0]) as unknown as Collection<EntityRow[E], string>;
+    } as unknown as Parameters<typeof createCollection<EntityRow[E], string>>[0]);
   }
 
   /** Show the cached copy, if any, before the socket is even open. */
@@ -282,7 +293,7 @@ export class WorkspaceSync {
     for (const [entity, sink] of this.sinks) {
       sink.begin({ snapshot: true });
       for (const value of cached.rows[entity]) sink.write({ type: "insert", value });
-      sink.commit();
+      commit(sink);
       sink.markReady();
     }
     for (const c of cached.rows.comment) this.syncedComments.set(c.id, c.issueId);
@@ -306,7 +317,7 @@ export class WorkspaceSync {
   }
 
   private async applySnapshot() {
-    const snap = (await this.client.call("snapshot", [])) as Snapshot;
+    const snap = await this.client.call<Snapshot>("snapshot", []);
     const rows: { [E in Exclude<Entity, "comment">]: EntityRow[E][] } = {
       project: snap.projects,
       issue: snap.issues,
@@ -320,7 +331,7 @@ export class WorkspaceSync {
         // The snapshot can't vouch for comments: a reset drops them and refetches open threads.
         if (reset) {
           sink.begin({ snapshot: true });
-          sink.commit();
+          commit(sink);
           this.syncedComments.clear();
         }
         sink.markReady();
@@ -328,7 +339,7 @@ export class WorkspaceSync {
       }
       sink.begin({ snapshot: true });
       for (const value of rows[entity]) sink.write({ type: "insert", value });
-      sink.commit();
+      commit(sink);
       sink.markReady();
     }
     this.version = snap.version;
@@ -344,7 +355,7 @@ export class WorkspaceSync {
 
   private catchUp(): Promise<void> {
     this.catchingUp ??= (async () => {
-      const changes = (await this.client.call("changesSince", [this.version])) as Change[] | null;
+      const changes = await this.client.call<Change[] | null>("changesSince", [this.version]);
       if (changes === null) await this.applySnapshot();
       else this.apply(changes);
     })().finally(() => {
@@ -359,7 +370,7 @@ export class WorkspaceSync {
     if (!this.loaded || this.catchingUp || this.buffer.length === 0) return;
     const pending = this.buffer
       .filter((c) => c.version > this.version)
-      .sort((a, b) => a.version - b.version);
+      .toSorted((a, b) => a.version - b.version);
     this.buffer = [];
     if (pending.length === 0) return;
     if (pending[0]!.version > this.version + 1) void this.catchUp();
@@ -385,7 +396,7 @@ export class WorkspaceSync {
   private apply(changes: Change[]) {
     const fresh = changes
       .filter((c) => c.version > this.version)
-      .sort((a, b) => a.version - b.version);
+      .toSorted((a, b) => a.version - b.version);
     if (fresh.length === 0) return;
     const byEntity = new Map<Entity, Change[]>();
     for (const c of fresh) byEntity.set(c.entity, [...(byEntity.get(c.entity) ?? []), c]);
@@ -409,7 +420,7 @@ export class WorkspaceSync {
           else this.syncedComments.set(c.row.id, c.row.issueId);
         }
       }
-      sink.commit();
+      commit(sink);
     }
     this.version = fresh[fresh.length - 1]!.version;
     this.cache.applyChanges(fresh, this.version);
@@ -421,7 +432,7 @@ export class WorkspaceSync {
   private async fetchComments(issueId: string) {
     let reply: CommentsReply;
     for (let attempt = 0; ; attempt++) {
-      reply = (await this.client.call("comments", [issueId])) as CommentsReply;
+      reply = await this.client.call<CommentsReply>("comments", [issueId]);
       await this.whenLoaded;
       // The reply reflects a newer state than ours: bring the rest up to date first, or older
       // changes applied afterwards could overwrite these rows.
@@ -444,7 +455,7 @@ export class WorkspaceSync {
       sink.write({ type: sink.collection.has(c.id) ? "update" : "insert", value: c });
       this.syncedComments.set(c.id, c.issueId);
     }
-    sink.commit();
+    commit(sink);
     this.cache.replaceComments(issueId, reply.comments);
   }
 
@@ -455,7 +466,7 @@ export class WorkspaceSync {
     this.client.close();
     for (const [entity, sink] of this.sinks) {
       sink.begin({ snapshot: true });
-      sink.commit();
+      commit(sink);
       if (entity === "comment") this.syncedComments.clear();
     }
     void this.cache.destroy();
@@ -465,13 +476,13 @@ export class WorkspaceSync {
   private async mutate(method: string, input: unknown): Promise<unknown> {
     let result: { version: number };
     try {
-      result = (await this.client.call(method, [input])) as { version: number };
+      result = await this.client.call<{ version: number }>(method, [input]);
     } catch (e) {
       // The socket outlived its max age (e.g. the laptop slept through the renew timer). The
       // server did nothing and closes it right after this reply: retry once it has reconnected.
       if ((e as Error)?.message !== CONNECTION_EXPIRED) throw e;
       await new Promise((resolve) => this.client.addEventListener("open", resolve, { once: true }));
-      result = (await this.client.call(method, [input])) as { version: number };
+      result = await this.client.call<{ version: number }>(method, [input]);
     }
     if (result.version > this.version) {
       await new Promise<void>((resolve) => this.waiters.push({ version: result.version, resolve }));

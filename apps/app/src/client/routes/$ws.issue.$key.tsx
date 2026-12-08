@@ -98,7 +98,7 @@ function IssueDetail() {
 
   const project = projects.find((p) => p.id === issue.projectId);
   const memberName = (id: string | null) => members.find((m) => m.id === id)?.name;
-  const subIssues = [...children].sort(byPriority);
+  const subIssues = children.toSorted(byPriority);
   const doneChildren = children.filter((c) => c.status === "done").length;
   const set = (patch: Parameters<typeof updateIssue>[2]) => updateIssue(sync, issue.id, patch);
   const isBlocked = blocked.has(issue.id);

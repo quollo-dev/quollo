@@ -62,7 +62,7 @@ function IssuesPage() {
 
   // The structured filters run as a live query, maintained incrementally as issues change.
   // Text and label matching (per keystroke / array membership) run on that smaller result.
-  const { data: filtered = [], isReady } = useLiveQuery({
+  const { data: filtered, isReady } = useLiveQuery({
     query: (qb) => {
       // Chained where() calls are ANDed.
       let query = qb.from({ i: sync.issues });
@@ -146,7 +146,10 @@ function IssuesPage() {
         <div className="ml-auto flex items-center gap-1.5">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
-            <FilterInput value={search.q ?? ""} onChange={(q) => set({ q: q || undefined })} />
+            <FilterInput
+              value={search.q ?? ""}
+              onChange={(value) => set({ q: value || undefined })}
+            />
           </div>
           <FilterMenu search={search} set={set} members={members} labels={labels} meId={me.id} />
           <div className="flex h-7 items-center rounded-md border border-line p-0.5">
@@ -339,7 +342,7 @@ function FilterMenu(props: {
           icon: <LabelDot color={l.color} />,
         })),
         {
-          value: "assignee:none" as V,
+          value: "assignee:none",
           label: "Assignee: Unassigned",
           icon: <Avatar name={null} />,
         },

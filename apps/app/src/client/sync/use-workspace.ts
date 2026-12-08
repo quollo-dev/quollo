@@ -19,16 +19,16 @@ export function useWorkspaceSync(workspaceId: string, userId: string): Workspace
   }
   const sync = entry.sync;
   useEffect(() => {
-    const entry = cache.get(id);
-    if (!entry) return;
-    entry.refs++;
+    const held = cache.get(id);
+    if (!held) return;
+    held.refs++;
     return () => {
-      entry.refs--;
+      held.refs--;
       // Defer so a quick remount (StrictMode, route change) reuses the connection.
       setTimeout(() => {
-        if (entry.refs === 0 && cache.get(id) === entry) {
+        if (held.refs === 0 && cache.get(id) === held) {
           cache.delete(id);
-          entry.sync.close();
+          held.sync.close();
         }
       }, 1000);
     };

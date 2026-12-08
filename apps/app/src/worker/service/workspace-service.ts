@@ -107,7 +107,7 @@ export class WorkspaceService {
 
   /** Newest-updated first. */
   listIssues(): Issue[] {
-    return this.issueRows().sort((a, b) => b.updatedAt - a.updatedAt);
+    return this.issueRows().toSorted((a, b) => b.updatedAt - a.updatedAt);
   }
 
   listMembers(): Member[] {

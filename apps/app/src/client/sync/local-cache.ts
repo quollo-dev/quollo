@@ -44,20 +44,20 @@ export class LocalCache {
   private async open(): Promise<IDBDatabase | null> {
     if (!supported()) return null;
     try {
-      const db = await openDatabase(this.name, CACHE_SCHEMA, (db, _old, _new, upgrade) => {
+      const db = await openDatabase(this.name, CACHE_SCHEMA, (fresh, _old, _new, upgrade) => {
         // A schema bump drops everything; the next visit reloads a snapshot.
-        for (const store of Array.from(db.objectStoreNames)) db.deleteObjectStore(store);
-        for (const e of ENTITIES) createObjectStore(db, e);
-        createObjectStore(db, META);
+        for (const store of Array.from(fresh.objectStoreNames)) fresh.deleteObjectStore(store);
+        for (const e of ENTITIES) createObjectStore(fresh, e);
+        createObjectStore(fresh, META);
         // Reconciling one issue's comments must not scan every cached comment.
         upgrade.objectStore("comment").createIndex(BY_ISSUE, "issueId");
       });
       // Let a sign-out (or a newer tab's schema) delete/upgrade the database without waiting
       // for this tab: later writes then just fail and are logged.
-      db.onversionchange = () => {
+      db.addEventListener("versionchange", () => {
         db.close();
         this.db = Promise.resolve(null);
-      };
+      });
       return db;
     } catch (e) {
       console.warn("[quolo] local cache unavailable", e);
@@ -113,8 +113,8 @@ export class LocalCache {
       const keep = new Set(comments.map((c) => c.id));
       const ids = await new Promise<IDBValidKey[]>((resolve, reject) => {
         const req = store.index(BY_ISSUE).getAllKeys(issueId);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        req.addEventListener("success", () => resolve(req.result));
+        req.addEventListener("error", () => reject(req.error));
       });
       for (const id of ids) if (!keep.has(id as string)) store.delete(id);
       for (const c of comments) store.put(c, c.id);
@@ -139,7 +139,9 @@ export class LocalCache {
   }
 
   private write(fn: (stores: Record<string, IDBObjectStore>) => unknown) {
-    this.queue = this.queue.then(async () => {
+    const prev = this.queue;
+    this.queue = (async () => {
+      await prev;
       const db = await this.db;
       if (!db) return;
       try {
@@ -147,7 +149,7 @@ export class LocalCache {
       } catch (e) {
         console.warn("[quolo] local cache write failed", e);
       }
-    });
+    })();
   }
 }
 

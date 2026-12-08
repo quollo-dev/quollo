@@ -8,10 +8,9 @@ export type Me = {
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...init?.headers },
-  });
+  const headers = new Headers(init?.headers);
+  if (!headers.has("content-type")) headers.set("content-type", "application/json");
+  const res = await fetch(path, { ...init, headers });
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw Object.assign(new Error(body.error ?? res.statusText), { status: res.status });
   return body;
@@ -68,16 +67,19 @@ function fetchMe(): Promise<Me | null> {
 /** Ask the server; if the answer differs from the stored one we rendered with, tell listeners. */
 function revalidateMe(stale: Me | null) {
   const gen = meGeneration;
-  fetchMe().then(
-    (fresh) => {
-      // A mutation reset the cache meanwhile: this answer predates it, so drop it.
-      if (gen !== meGeneration) return;
-      if (JSON.stringify(fresh) === JSON.stringify(stale)) return;
-      meCache = Promise.resolve(fresh);
-      for (const fn of meListeners) fn();
-    },
-    () => {}, // offline or server trouble: keep rendering what we have
-  );
+  void (async () => {
+    let fresh: Me | null;
+    try {
+      fresh = await fetchMe();
+    } catch {
+      return; // offline or server trouble: keep rendering what we have
+    }
+    // A mutation reset the cache meanwhile: this answer predates it, so drop it.
+    if (gen !== meGeneration) return;
+    if (JSON.stringify(fresh) === JSON.stringify(stale)) return;
+    meCache = Promise.resolve(fresh);
+    for (const fn of meListeners) fn();
+  })();
 }
 
 const resetMe = <T>(p: Promise<T>) =>

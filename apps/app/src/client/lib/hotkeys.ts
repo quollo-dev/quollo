@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent } from "react";
 
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement &&
@@ -9,8 +9,7 @@ const isTyping = (el: EventTarget | null) =>
  * Plain keys are ignored while typing in a field.
  */
 export function useHotkey(combo: string, handler: (e: KeyboardEvent) => void, enabled = true) {
-  const ref = useRef(handler);
-  ref.current = handler;
+  const onHotkey = useEffectEvent(handler);
   useEffect(() => {
     if (!enabled) return;
     const parts = combo.toLowerCase().split("+");
@@ -23,7 +22,7 @@ export function useHotkey(combo: string, handler: (e: KeyboardEvent) => void, en
       if (shift && !e.shiftKey) return;
       if (!mod && (e.altKey || isTyping(e.target))) return;
       e.preventDefault();
-      ref.current(e);
+      onHotkey(e);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Overlay } from "./create-issue";
 import { Button, Input } from "./ui";
 
@@ -18,16 +18,17 @@ export function ConfirmDialog(props: {
   const [busy, setBusy] = useState(false);
   const ready = !props.typeToConfirm || typed.trim() === props.typeToConfirm;
 
+  const onClose = useEffectEvent(props.onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        props.onClose();
+        onClose();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [props.onClose]);
+  }, []);
 
   const confirm = async () => {
     if (!ready || busy) return;

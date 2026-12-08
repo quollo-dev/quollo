@@ -143,7 +143,7 @@ export function AssigneeMenu(props: {
   trigger?: "icon" | "chip";
 }) {
   const current = props.members.find((m) => m.id === props.value);
-  const sorted = [...props.members].sort((a, b) =>
+  const sorted = props.members.toSorted((a, b) =>
     a.id === props.meId ? -1 : b.id === props.meId ? 1 : a.name.localeCompare(b.name),
   );
   return (
@@ -312,13 +312,13 @@ export function LabelMenu(props: {
       values={props.value}
       onSelect={props.onToggle}
       createLabel="Create label"
-      onCreate={(name) => {
-        props
-          .onCreate(name)
-          .then((label) => {
-            if (!props.value.includes(label.id)) props.onToggle(label.id);
-          })
-          .catch((e: unknown) => toast((e as Error).message, "error"));
+      onCreate={async (name) => {
+        try {
+          const label = await props.onCreate(name);
+          if (!props.value.includes(label.id)) props.onToggle(label.id);
+        } catch (e) {
+          toast((e as Error).message, "error");
+        }
       }}
       items={props.labels.map((l) => ({
         value: l.id,
@@ -431,7 +431,7 @@ function IssuePicker(props: {
   onSelect: (id: string) => void;
   onClose: () => void;
 }) {
-  const { data: candidates = [] } = useLiveQuery({
+  const { data: candidates } = useLiveQuery({
     query: (q) =>
       q
         .from({ i: props.collection })

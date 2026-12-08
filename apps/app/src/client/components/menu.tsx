@@ -1,5 +1,12 @@
 import { Check, Plus } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { cx } from "./ui";
 
@@ -29,14 +36,15 @@ export function Menu<V>(
     disabled?: boolean;
   },
 ) {
-  const anchor = useRef<HTMLSpanElement>(null);
+  // A callback ref in state, not useRef: `open` is handed to `trigger` during render.
+  const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const open = () => {
-    if (!props.disabled && anchor.current) setRect(anchor.current.getBoundingClientRect());
+    if (!props.disabled && anchor) setRect(anchor.getBoundingClientRect());
   };
   return (
     <>
-      <span ref={anchor} className="inline-flex" onClick={(e) => e.stopPropagation()}>
+      <span ref={setAnchor} className="inline-flex" onClick={(e) => e.stopPropagation()}>
         {props.trigger(open)}
       </span>
       {rect &&
@@ -77,16 +85,17 @@ export function MenuPanel<V>(
     setPos({ top, left });
   }, [props.rect, props.align]);
 
+  const onClose = useEffectEvent(props.onClose);
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (!panel.current?.contains(e.target as Node)) props.onClose();
+      if (!panel.current?.contains(e.target as Node)) onClose();
     };
     const t = setTimeout(() => document.addEventListener("mousedown", onDown));
     return () => {
       clearTimeout(t);
       document.removeEventListener("mousedown", onDown);
     };
-  }, [props.onClose]);
+  }, []);
 
   const create = () => {
     props.onCreate?.(query.trim());

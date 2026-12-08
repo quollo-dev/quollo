@@ -166,7 +166,7 @@ describe("deleting", () => {
     ]);
 
     const snap = await withService((svc) => svc.snapshot());
-    expect(snap.issues.map((i) => i.title).sort()).toEqual(["Other", "Survivor"]);
+    expect(snap.issues.map((i) => i.title).toSorted()).toEqual(["Other", "Survivor"]);
     expect(snap.issues.find((i) => i.id === child.id)?.parentId).toBeNull();
     expect(await withService((svc) => svc.commentsFor(parent.id))).toEqual([]);
     expect(snap.relations).toEqual([]);
@@ -273,14 +273,14 @@ describe("relations", () => {
     const got = (await stub.run(admin, { op: "getIssue", idOrKey: "QUO-1" })) as {
       relations: { type: string; issue: { key: string } }[];
     };
-    expect(got.relations.map((r) => `${r.type} ${r.issue.key}`).sort()).toEqual([
+    expect(got.relations.map((r) => `${r.type} ${r.issue.key}`).toSorted()).toEqual([
       "blocked_by QUO-2",
       "blocks QUO-2",
       "related QUO-2",
     ]);
 
     await stub.run(admin, { op: "removeRelation", input: { fromId: a.id, toId: b.id, type: "blocks" } });
-    expect((await withService((svc) => svc.relationsFor(a.id))).map((r) => r.type).sort()).toEqual(["blocks", "related"]);
+    expect((await withService((svc) => svc.relationsFor(a.id))).map((r) => r.type).toSorted()).toEqual(["blocks", "related"]);
     expect(
       await errorOf(() => stub.run(admin, { op: "removeRelation", input: { fromId: a.id, toId: b.id, type: "blocks" } })),
     ).toMatch(/does not exist/);
@@ -336,7 +336,7 @@ describe("role table", () => {
 
   it("classifies every service method", () => {
     const methods = Object.getOwnPropertyNames(WorkspaceService.prototype).filter((m) => m !== "constructor");
-    expect(methods.sort()).toEqual(Object.keys(MIN_ROLE).sort());
+    expect(methods.toSorted()).toEqual(Object.keys(MIN_ROLE).toSorted());
   });
 
   it("rejects every write from the role just below its minimum", async () => {

@@ -14,7 +14,7 @@ const CLOSED = ["done", "canceled"];
 
 /** Ids of issues blocked by an issue that is still open. */
 export function useBlockedIssueIds(sync: WorkspaceSync): Set<string> {
-  const { data = [] } = useLiveQuery({
+  const { data } = useLiveQuery({
     query: (q) =>
       q
         .from({ r: sync.relations })

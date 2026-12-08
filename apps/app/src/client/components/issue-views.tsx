@@ -71,7 +71,7 @@ export function IssueList({ issues, projects, members, showProject, defaultProje
 
   const groups = GROUP_ORDER.map((status) => ({
     status,
-    items: issues.filter((i) => i.status === status).sort(byPriority),
+    items: issues.filter((i) => i.status === status).toSorted(byPriority),
   })).filter((g) => g.items.length > 0);
   const flat = groups.flatMap((g) => (collapsed.has(g.status) ? [] : g.items));
 
@@ -249,7 +249,7 @@ export function IssueBoard({
   return (
     <div className="flex h-full gap-3 overflow-x-auto p-4">
       {columns.map((status) => {
-        const items = issues.filter((i) => i.status === status).sort(byPriority);
+        const items = issues.filter((i) => i.status === status).toSorted(byPriority);
         return (
           <div
             key={status}

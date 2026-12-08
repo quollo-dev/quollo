@@ -27,7 +27,7 @@ export function CommandPalette({
   const q = query.toLowerCase().trim();
   // Empty query: the 30 most recently updated. Typed: title contains / key starts with. ilike has
   // no escape, so a typed % or _ only widens the match; the exact check below narrows it again.
-  const { data: issues = [] } = useLiveQuery({
+  const { data: issues } = useLiveQuery({
     query: (qb) =>
       q
         ? qb
@@ -39,17 +39,26 @@ export function CommandPalette({
             .orderBy(({ i }) => i.updatedAt, "desc")
             .limit(30),
   });
-  const [remote, setRemote] = useState<Issue[]>([]);
+  // Server matches, tagged with the query they answer: a stale answer is simply not shown.
+  const [remote, setRemote] = useState<{ query: string; issues: Issue[] }>({
+    query: "",
+    issues: [],
+  });
 
   useEffect(() => {
-    if (query.trim().length < 2) {
-      setRemote([]);
-      return;
-    }
+    if (query.trim().length < 2) return;
+    // An answer that lands after the query moved on must not overwrite a newer one.
+    let current = true;
     const t = setTimeout(() => {
-      sync.search(query).then(setRemote, () => setRemote([]));
+      sync.search(query).then(
+        (found) => current && setRemote({ query, issues: found }),
+        () => current && setRemote({ query, issues: [] }),
+      );
     }, 150);
-    return () => clearTimeout(t);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
   }, [query, sync]);
 
   const results = useMemo(() => {
@@ -57,8 +66,9 @@ export function CommandPalette({
       ? issues.filter((i) => i.title.toLowerCase().includes(q) || i.key.toLowerCase().startsWith(q))
       : issues;
     const seen = new Set(local.map((i) => i.id));
-    return [...local, ...remote.filter((i) => !seen.has(i.id))].slice(0, 30);
-  }, [issues, remote, q]);
+    const server = remote.query === query ? remote.issues : [];
+    return [...local, ...server.filter((i) => !seen.has(i.id))].slice(0, 30);
+  }, [issues, remote, q, query]);
 
   const go = (fn: () => void) => {
     fn();
@@ -100,19 +110,21 @@ export function CommandPalette({
                 icon={<User />}
                 label="Go to My issues"
                 onSelect={() =>
-                  go(() => navigate({ to: "/$ws", params: { ws }, search: { assignee: "me" } }))
+                  go(
+                    () => void navigate({ to: "/$ws", params: { ws }, search: { assignee: "me" } }),
+                  )
                 }
               />
               <Item
                 icon={<LayoutList />}
                 label="Go to All issues"
-                onSelect={() => go(() => navigate({ to: "/$ws", params: { ws }, search: {} }))}
+                onSelect={() => go(() => void navigate({ to: "/$ws", params: { ws }, search: {} }))}
               />
               <Item
                 icon={<Columns3 />}
                 label="Go to Board"
                 onSelect={() =>
-                  go(() => navigate({ to: "/$ws", params: { ws }, search: { view: "board" } }))
+                  go(() => void navigate({ to: "/$ws", params: { ws }, search: { view: "board" } }))
                 }
               />
               <Item
@@ -123,7 +135,7 @@ export function CommandPalette({
               <Item
                 icon={<Inbox />}
                 label="Switch workspace"
-                onSelect={() => go(() => navigate({ to: "/" }))}
+                onSelect={() => go(() => void navigate({ to: "/" }))}
               />
             </Command.Group>
           )}
@@ -134,7 +146,10 @@ export function CommandPalette({
                   key={issue.id}
                   value={issue.id}
                   onSelect={() =>
-                    go(() => navigate({ to: "/$ws/issue/$key", params: { ws, key: issue.key } }))
+                    go(
+                      () =>
+                        void navigate({ to: "/$ws/issue/$key", params: { ws, key: issue.key } }),
+                    )
                   }
                   className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] data-[selected=true]:bg-hover"
                 >
