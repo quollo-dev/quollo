@@ -56,13 +56,13 @@ export class WorkspaceService {
 
   // ---------- reads ----------
 
+  /** Everything a client needs to render, except comments: those load per issue (`commentsFor`). */
   snapshot(): Snapshot {
     return {
       version: this.version(),
       projects: this.db.select().from(s.projects).orderBy(asc(s.projects.key)).all().map(toProject),
       issues: this.issueRows(),
       members: this.db.select().from(s.members).all(),
-      comments: this.db.select().from(s.comments).orderBy(asc(s.comments.createdAt)).all(),
       labels: this.listLabels(),
       relations: this.db.select().from(s.issueRelations).all().map(toRelation),
     };

@@ -26,7 +26,7 @@ export const Route = createFileRoute("/$ws")({
 
 function WorkspaceLayout() {
   const { workspace, workspaces, user } = Route.useRouteContext();
-  const sync = useWorkspaceSync(workspace.workspaceId);
+  const sync = useWorkspaceSync(workspace.workspaceId, user.id);
   const [create, setCreate] = useState<CreateDefaults | null>(null);
   const [palette, setPalette] = useState(false);
   const [newProject, setNewProject] = useState(false);

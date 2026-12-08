@@ -1,3 +1,4 @@
+import { eq } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, Copy, Ellipsis, Plus, Trash2, X } from "lucide-react";
@@ -25,13 +26,24 @@ import { Avatar, Button, Kbd, Spinner, Textarea, cx, timeAgo } from "../componen
 import { useHotkey } from "../lib/hotkeys";
 import {
   addRelation,
-  blockedIssueIds,
   deleteIssue,
   removeRelation,
   toggleLabel,
   updateIssue,
 } from "../lib/issue-actions";
-import { useWorkspace } from "../sync/use-workspace";
+import {
+  useBlockedIssueIds,
+  useChildren,
+  useIssueById,
+  useIssuesByIds,
+  useRelationsOf,
+} from "../sync/queries";
+import {
+  useCaughtUp,
+  useConnectionStatus,
+  useIssueComments,
+  useWorkspace,
+} from "../sync/use-workspace";
 
 export const Route = createFileRoute("/$ws/issue/$key")({ component: IssueDetail });
 
@@ -39,13 +51,28 @@ function IssueDetail() {
   const { key } = Route.useParams();
   const { sync, workspace, me, openCreate } = useWorkspace();
   const navigate = useNavigate();
-  const { data: issues = [], isReady } = useLiveQuery(() => sync.issues);
+  // Each query is kept up to date incrementally; an unrelated issue changing re-renders nothing.
+  const caughtUp = useCaughtUp(sync);
+  const connection = useConnectionStatus(sync);
+  const { data: issue } = useLiveQuery({
+    query: (q) =>
+      q
+        .from({ i: sync.issues })
+        .where(({ i }) => eq(i.key, key))
+        .findOne(),
+  });
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   const { data: members = [] } = useLiveQuery(() => sync.members);
-  const { data: comments = [] } = useLiveQuery(() => sync.comments);
   const { data: labels = [] } = useLiveQuery(() => sync.labels);
-  const { data: relations = [] } = useLiveQuery(() => sync.relations);
-  const issue = issues.find((i) => i.key === key);
+  const thread = useIssueComments(sync, issue?.id);
+  const children = useChildren(sync, issue?.id);
+  const parent = useIssueById(sync, issue?.parentId);
+  const relations = useRelationsOf(sync, issue?.id);
+  const others = useIssuesByIds(
+    sync,
+    relations.map((r) => (r.fromId === issue?.id ? r.toId : r.fromId)),
+  );
+  const blocked = useBlockedIssueIds(sync);
   const canWrite = workspace.role !== "readonly";
   const isAdmin = workspace.role === "admin";
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -57,23 +84,25 @@ function IssueDetail() {
   if (!issue) {
     return (
       <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
-        {isReady ? `${key} not found` : <Spinner />}
+        {/* The local copy may predate this issue: only trust "not found" once caught up. */}
+        {caughtUp ? (
+          `${key} not found`
+        ) : connection === "offline" ? (
+          `${key} isn't in the offline copy. It will load once you're back online.`
+        ) : (
+          <Spinner />
+        )}
       </div>
     );
   }
 
   const project = projects.find((p) => p.id === issue.projectId);
   const memberName = (id: string | null) => members.find((m) => m.id === id)?.name;
-  const thread = comments
-    .filter((c) => c.issueId === issue.id)
-    .sort((a, b) => a.createdAt - b.createdAt);
-  const children = issues.filter((i) => i.parentId === issue.id).sort(byPriority);
-  const parent = issues.find((i) => i.id === issue.parentId);
+  const subIssues = [...children].sort(byPriority);
   const doneChildren = children.filter((c) => c.status === "done").length;
   const set = (patch: Parameters<typeof updateIssue>[2]) => updateIssue(sync, issue.id, patch);
-  const issueById = new Map(issues.map((i) => [i.id, i]));
-  const isBlocked = blockedIssueIds(relations, issues).has(issue.id);
-  const relationGroups = groupRelations(issue.id, relations, issueById);
+  const isBlocked = blocked.has(issue.id);
+  const relationGroups = groupRelations(issue.id, relations, others);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -187,7 +216,7 @@ function IssueDetail() {
               </div>
               {children.length > 0 && (
                 <div className="mt-1 overflow-hidden rounded-lg border border-line">
-                  {children.map((c) => (
+                  {subIssues.map((c) => (
                     <Link
                       key={c.id}
                       to="/$ws/issue/$key"
@@ -218,7 +247,7 @@ function IssueDetail() {
                 {canWrite && (
                   <RelationMenu
                     issue={issue}
-                    issues={issues}
+                    collection={sync.issues}
                     onAdd={(kind, otherId) => addRelation(sync, issue.id, kind, otherId)}
                   />
                 )}

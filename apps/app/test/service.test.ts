@@ -121,6 +121,18 @@ describe("change log", () => {
     expect(snap.relations).toEqual([{ id: `${a.id}:blocks:${b.id}`, fromId: a.id, toId: b.id, type: "blocks" }]);
     expect(snap.issues.find((i) => i.id === a.id)?.labelIds).toEqual([label.id]);
   });
+
+  it("snapshot leaves comments out; they load per issue", async () => {
+    const { stub, project, withService } = await withProject();
+    const a = await newIssue(stub, project, "A");
+    const b = await newIssue(stub, project, "B");
+    await stub.run(admin, { op: "addComment", input: { issueId: a.id, body: "first" } });
+    await stub.run(admin, { op: "addComment", input: { issueId: a.id, body: "second" } });
+    await stub.run(admin, { op: "addComment", input: { issueId: b.id, body: "other" } });
+    const snap = await withService((svc) => svc.snapshot());
+    expect("comments" in snap).toBe(false);
+    expect((await withService((svc) => svc.commentsFor(a.id))).map((c) => c.body)).toEqual(["first", "second"]);
+  });
 });
 
 type Stub = Awaited<ReturnType<typeof withProject>>["stub"];
@@ -155,7 +167,7 @@ describe("deleting", () => {
     const snap = await withService((svc) => svc.snapshot());
     expect(snap.issues.map((i) => i.title).sort()).toEqual(["Other", "Survivor"]);
     expect(snap.issues.find((i) => i.id === child.id)?.parentId).toBeNull();
-    expect(snap.comments).toEqual([]);
+    expect(await withService((svc) => svc.commentsFor(parent.id))).toEqual([]);
     expect(snap.relations).toEqual([]);
     // Private field via bracket access: the link table has no public reader.
     expect(await withService((svc) => svc["db"].select().from(schema.issueLabels).all())).toEqual([]);

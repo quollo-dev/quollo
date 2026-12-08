@@ -1,3 +1,4 @@
+import { ilike, or } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
@@ -22,8 +23,22 @@ export function CommandPalette({
 }) {
   const { sync, workspace } = useWorkspace();
   const navigate = useNavigate();
-  const { data: issues = [] } = useLiveQuery(() => sync.issues);
   const [query, setQuery] = useState("");
+  const q = query.toLowerCase().trim();
+  // Empty query: the 30 most recently updated. Typed: title contains / key starts with. ilike has
+  // no escape, so a typed % or _ only widens the match; the exact check below narrows it again.
+  const { data: issues = [] } = useLiveQuery({
+    query: (qb) =>
+      q
+        ? qb
+            .from({ i: sync.issues })
+            .where(({ i }) => or(ilike(i.title, `%${q}%`), ilike(i.key, `${q}%`)))
+            .orderBy(({ i }) => i.updatedAt, "desc")
+        : qb
+            .from({ i: sync.issues })
+            .orderBy(({ i }) => i.updatedAt, "desc")
+            .limit(30),
+  });
   const [remote, setRemote] = useState<Issue[]>([]);
 
   useEffect(() => {
@@ -38,13 +53,12 @@ export function CommandPalette({
   }, [query, sync]);
 
   const results = useMemo(() => {
-    const q = query.toLowerCase().trim();
     const local = q
       ? issues.filter((i) => i.title.toLowerCase().includes(q) || i.key.toLowerCase().startsWith(q))
-      : [...issues].sort((a, b) => b.updatedAt - a.updatedAt);
+      : issues;
     const seen = new Set(local.map((i) => i.id));
     return [...local, ...remote.filter((i) => !seen.has(i.id))].slice(0, 30);
-  }, [issues, remote, query]);
+  }, [issues, remote, q]);
 
   const go = (fn: () => void) => {
     fn();

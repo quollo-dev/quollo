@@ -11,7 +11,8 @@ import {
   type Status,
 } from "../../shared/model";
 import { useHotkey } from "../lib/hotkeys";
-import { blockedIssueIds, updateIssue } from "../lib/issue-actions";
+import { updateIssue } from "../lib/issue-actions";
+import { useBlockedIssueIds } from "../sync/queries";
 import { type WorkspaceSync } from "../sync/workspace-sync";
 import { useWorkspace } from "../sync/use-workspace";
 import { PriorityIcon as PriorityIconInline, StatusIcon } from "./icons";
@@ -32,10 +33,8 @@ export const GROUP_ORDER: Status[] = ["in_progress", "todo", "backlog", "done", 
 /** Labels by id, and the ids of issues blocked by an open issue (blockers may be filtered out). */
 function useIssueDecorations(sync: WorkspaceSync) {
   const { data: labels = [] } = useLiveQuery(() => sync.labels);
-  const { data: relations = [] } = useLiveQuery(() => sync.relations);
-  const { data: all = [] } = useLiveQuery(() => sync.issues);
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
-  const blocked = useMemo(() => blockedIssueIds(relations, all), [relations, all]);
+  const blocked = useBlockedIssueIds(sync);
   const labelsOf = (issue: Issue): Label[] =>
     issue.labelIds.flatMap((id) => labelById.get(id) ?? []);
   return { labelsOf, blocked };

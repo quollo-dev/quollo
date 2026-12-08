@@ -1,3 +1,4 @@
+import { eq, inArray, isNull, not } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Columns3, Ellipsis, LayoutList, ListFilter, Plus, Search, Trash2, X } from "lucide-react";
@@ -44,7 +45,6 @@ function IssuesPage() {
   const set = (patch: Partial<Search>) =>
     navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
 
-  const { data: issues = [], isReady } = useLiveQuery(() => sync.issues);
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   const { data: members = [] } = useLiveQuery(() => sync.members);
   const { data: labels = [] } = useLiveQuery(() => sync.labels);
@@ -57,22 +57,31 @@ function IssuesPage() {
   const assigneeId = search.assignee === "me" ? me.id : search.assignee;
   const view = search.view ?? "list";
   const q = search.q?.toLowerCase().trim();
+  // "My issues" hides finished work unless asked, like Linear's default.
+  const hideClosed = search.assignee === "me" && !search.done && view !== "board";
 
-  const visible = issues.filter(
+  // The structured filters run as a live query, maintained incrementally as issues change.
+  // Text and label matching (per keystroke / array membership) run on that smaller result.
+  const { data: filtered = [], isReady } = useLiveQuery({
+    query: (qb) => {
+      // Chained where() calls are ANDed.
+      let query = qb.from({ i: sync.issues });
+      if (project) query = query.where(({ i }) => eq(i.projectId, project.id));
+      const status = search.status;
+      if (status) query = query.where(({ i }) => eq(i.status, status));
+      const priority = search.priority;
+      if (priority !== undefined) query = query.where(({ i }) => eq(i.priority, priority));
+      if (assigneeId === "none") query = query.where(({ i }) => isNull(i.assigneeId));
+      else if (assigneeId) query = query.where(({ i }) => eq(i.assigneeId, assigneeId));
+      if (hideClosed) query = query.where(({ i }) => not(inArray(i.status, ["done", "canceled"])));
+      return query;
+    },
+  });
+  const visible = filtered.filter(
     (i) =>
-      (!project || i.projectId === project.id) &&
-      (!search.status || i.status === search.status) &&
-      (search.priority === undefined || i.priority === search.priority) &&
       // An unknown label name matches nothing rather than everything.
       (!search.label || (!!label && i.labelIds.includes(label.id))) &&
-      (!assigneeId ||
-        (assigneeId === "none" ? i.assigneeId === null : i.assigneeId === assigneeId)) &&
-      (!q || i.title.toLowerCase().includes(q) || i.key.toLowerCase().startsWith(q)) &&
-      // "My issues" hides finished work unless asked, like Linear's default.
-      (search.assignee !== "me" ||
-        search.done ||
-        view === "board" ||
-        (i.status !== "done" && i.status !== "canceled")),
+      (!q || i.title.toLowerCase().includes(q) || i.key.toLowerCase().startsWith(q)),
   );
 
   const title =

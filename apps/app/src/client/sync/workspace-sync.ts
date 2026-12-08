@@ -1,10 +1,12 @@
 import { createCollection, type Collection, type SyncConfig } from "@tanstack/db";
 import { AgentClient } from "agents/client";
+import { LocalCache } from "./local-cache";
 import type {
   AddCommentInput,
   Change,
   ChangeMessage,
   Comment,
+  CommentsReply,
   CreateIssueInput,
   CreateProjectInput,
   Entity,
@@ -24,10 +26,13 @@ type SyncParams = Parameters<SyncConfig<any, string>["sync"]>[0];
 /**
  * One live connection to a workspace Durable Object, feeding six TanStack DB collections.
  *
- * - On open: load a snapshot (or catch up from the change log after a reconnect).
+ * - Boot: render from the IndexedDB copy (LocalCache) if there is one, before the socket opens.
+ * - On open: catch up from the change log since the cached/last version, else load a snapshot.
  * - On broadcast: apply changes in version order; a gap triggers a catch-up.
  * - Writes: optimistic in the collection, confirmed by an RPC; the handler resolves once the
  *   server's broadcast for that write has been applied, so optimistic → synced is seamless.
+ * - Comments are not in the snapshot: `loadComments(issueId)` fetches one issue's thread;
+ *   broadcasts keep every comment the client holds current.
  */
 export class WorkspaceSync {
   readonly projects: Collection<Project, string>;
@@ -38,16 +43,35 @@ export class WorkspaceSync {
   readonly relations: Collection<Relation, string>;
 
   private readonly client: AgentClient;
+  private readonly cache: LocalCache;
   private readonly sinks = new Map<Entity, SyncParams>();
   private version = 0;
   private loaded = false;
+  /** Resolves once rows are in place (from the cache or the first snapshot). */
+  private readonly whenLoaded: Promise<void>;
+  private markLoaded!: () => void;
+  private readonly hydrated: Promise<void>;
+  /** Issues whose comments were fetched this session; refetched after a snapshot reset. */
+  private readonly commentIssues = new Set<string>();
+  private readonly commentLoads = new Map<string, Promise<void>>();
+  /** Server-confirmed comment id → issue id (the collection also holds optimistic rows). */
+  private readonly syncedComments = new Map<string, string>();
   private buffer: Change[] = [];
   private catchingUp: Promise<void> | null = null;
   private waiters: { version: number; resolve: () => void }[] = [];
-  private listeners = new Set<(s: ConnectionStatus) => void>();
+  private listeners = new Set<() => void>();
   status: ConnectionStatus = "connecting";
+  /**
+   * True once this connection has caught up with the server (snapshot or change log). Until
+   * then the rows may be a stale local copy: "not found" can only be trusted when this is true.
+   */
+  caughtUp = false;
 
-  constructor(readonly workspaceId: string) {
+  constructor(
+    readonly workspaceId: string,
+    userId: string,
+  ) {
+    this.whenLoaded = new Promise((resolve) => (this.markLoaded = resolve));
     this.projects = this.collection<"project">("project", {});
     this.members = this.collection<"member">("member", {});
     this.issues = this.collection<"issue">("issue", {
@@ -129,12 +153,22 @@ export class WorkspaceSync {
       },
     });
 
+    this.cache = new LocalCache(userId, workspaceId);
+    this.hydrated = this.hydrate();
+
     this.client = new AgentClient({ agent: "Workspace", name: workspaceId, host: location.host });
     this.client.addEventListener("open", () => {
       this.setStatus("online");
       void this.load();
     });
-    this.client.addEventListener("close", () => this.setStatus("offline"));
+    this.client.addEventListener("close", (e: CloseEvent) => {
+      this.caughtUp = false;
+      this.setStatus("offline");
+      // 4401: not allowed in: don't keep this workspace's data around. (A revoked membership is
+      // refused by the Worker with an HTTP 403 before the upgrade, so it never shows up here as a
+      // close code: api.me() prunes those caches instead.)
+      if (e.code === 4401) void this.cache.destroy();
+    });
     this.client.addEventListener("message", (e: MessageEvent) => this.onMessage(e.data));
   }
 
@@ -155,17 +189,35 @@ export class WorkspaceSync {
     return label;
   }
 
+  /**
+   * Fetch one issue's comments into the collection (cached ones show meanwhile). Safe to call
+   * often: requests in flight are shared.
+   */
+  loadComments(issueId: string): Promise<void> {
+    this.commentIssues.add(issueId);
+    let load = this.commentLoads.get(issueId);
+    if (!load) {
+      load = this.fetchComments(issueId)
+        .catch((e) => console.error("[quolo] loading comments failed", e))
+        .finally(() => this.commentLoads.delete(issueId));
+      this.commentLoads.set(issueId, load);
+    }
+    return load;
+  }
+
   search(query: string): Promise<Issue[]> {
     return this.client.call("search", [query]) as Promise<Issue[]>;
   }
 
-  onStatus(fn: (s: ConnectionStatus) => void) {
+  /** Called whenever `status` or `caughtUp` changes. */
+  onStatus(fn: () => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
 
   close() {
     this.client.close();
+    this.cache.close();
     for (const c of [
       this.projects,
       this.issues,
@@ -203,10 +255,31 @@ export class WorkspaceSync {
     >[0]) as unknown as Collection<EntityRow[E], string>;
   }
 
+  /** Show the cached copy, if any, before the socket is even open. */
+  private async hydrate() {
+    const cached = await this.cache.load();
+    if (!cached || this.loaded) return;
+    for (const [entity, sink] of this.sinks) {
+      sink.begin({ snapshot: true });
+      for (const value of cached.rows[entity]) sink.write({ type: "insert", value });
+      sink.commit();
+      sink.markReady();
+    }
+    for (const c of cached.rows.comment) this.syncedComments.set(c.id, c.issueId);
+    this.version = cached.version;
+    this.loaded = true;
+    this.markLoaded();
+  }
+
   private async load() {
     try {
-      if (!this.loaded) return await this.applySnapshot();
-      await this.catchUp();
+      await this.hydrated;
+      if (!this.loaded) await this.applySnapshot();
+      else await this.catchUp();
+      if (this.status === "online") {
+        this.caughtUp = true;
+        this.notify();
+      }
     } catch (e) {
       console.error("[quolo] sync failed", e);
     }
@@ -214,15 +287,25 @@ export class WorkspaceSync {
 
   private async applySnapshot() {
     const snap = (await this.client.call("snapshot", [])) as Snapshot;
-    const rows: { [E in Entity]: EntityRow[E][] } = {
+    const rows: { [E in Exclude<Entity, "comment">]: EntityRow[E][] } = {
       project: snap.projects,
       issue: snap.issues,
       member: snap.members,
-      comment: snap.comments,
       label: snap.labels,
       relation: snap.relations,
     };
+    const reset = this.loaded;
     for (const [entity, sink] of this.sinks) {
+      if (entity === "comment") {
+        // The snapshot can't vouch for comments: a reset drops them and refetches open threads.
+        if (reset) {
+          sink.begin({ snapshot: true });
+          sink.commit();
+          this.syncedComments.clear();
+        }
+        sink.markReady();
+        continue;
+      }
       sink.begin({ snapshot: true });
       for (const value of rows[entity]) sink.write({ type: "insert", value });
       sink.commit();
@@ -230,9 +313,13 @@ export class WorkspaceSync {
     }
     this.version = snap.version;
     this.loaded = true;
-    const pending = this.buffer.filter((c) => c.version > this.version);
-    this.buffer = [];
-    this.apply(pending);
+    this.cache.replaceAll(snap.version, rows);
+    if (reset) {
+      this.cache.clearComments();
+      for (const id of this.commentIssues) void this.loadComments(id);
+    }
+    this.markLoaded();
+    this.drain();
   }
 
   private catchUp(): Promise<void> {
@@ -242,8 +329,21 @@ export class WorkspaceSync {
       else this.apply(changes);
     })().finally(() => {
       this.catchingUp = null;
+      this.drain();
     });
     return this.catchingUp;
+  }
+
+  /** Apply broadcasts that arrived while loading or catching up. */
+  private drain() {
+    if (!this.loaded || this.catchingUp || this.buffer.length === 0) return;
+    const pending = this.buffer
+      .filter((c) => c.version > this.version)
+      .sort((a, b) => a.version - b.version);
+    this.buffer = [];
+    if (pending.length === 0) return;
+    if (pending[0]!.version > this.version + 1) void this.catchUp();
+    else this.apply(pending);
   }
 
   private onMessage(data: unknown) {
@@ -274,18 +374,58 @@ export class WorkspaceSync {
       if (!sink) continue;
       sink.begin();
       for (const c of list) {
-        if (c.op === "delete") sink.write({ type: "delete", key: c.row.id });
-        else {
+        if (c.op === "delete") {
+          // Comment deletes can name comments this client never loaded (unopened issues).
+          // Ask syncedComments, not the collection: its has() also reflects optimistic state,
+          // so a row this client is deleting optimistically would look absent already.
+          if (c.entity !== "comment" || this.syncedComments.has(c.row.id))
+            sink.write({ type: "delete", key: c.row.id });
+        } else {
           const exists = sink.collection.has(c.row.id);
           sink.write({ type: exists ? "update" : "insert", value: c.row });
+        }
+        if (c.entity === "comment") {
+          if (c.op === "delete") this.syncedComments.delete(c.row.id);
+          else this.syncedComments.set(c.row.id, c.row.issueId);
         }
       }
       sink.commit();
     }
     this.version = fresh[fresh.length - 1]!.version;
+    this.cache.applyChanges(fresh, this.version);
     this.waiters = this.waiters.filter((w) =>
       w.version <= this.version ? (w.resolve(), false) : true,
     );
+  }
+
+  private async fetchComments(issueId: string) {
+    let reply: CommentsReply;
+    for (let attempt = 0; ; attempt++) {
+      reply = (await this.client.call("comments", [issueId])) as CommentsReply;
+      await this.whenLoaded;
+      // The reply reflects a newer state than ours: bring the rest up to date first, or older
+      // changes applied afterwards could overwrite these rows.
+      if (reply.version > this.version) await this.catchUp();
+      // Ours is now newer than the reply (changes caught up past it, or broadcasts folded into a
+      // snapshot while waiting): its rows could resurrect or drop comments, so ask again.
+      if (reply.version >= this.version || attempt >= 3) break;
+    }
+    const sink = this.sinks.get("comment");
+    if (!sink) return;
+    const keep = new Set(reply.comments.map((c) => c.id));
+    sink.begin();
+    for (const [id, owner] of this.syncedComments) {
+      if (owner === issueId && !keep.has(id)) {
+        sink.write({ type: "delete", key: id });
+        this.syncedComments.delete(id);
+      }
+    }
+    for (const c of reply.comments) {
+      sink.write({ type: sink.collection.has(c.id) ? "update" : "insert", value: c });
+      this.syncedComments.set(c.id, c.issueId);
+    }
+    sink.commit();
+    this.cache.replaceComments(issueId, reply.comments);
   }
 
   /** Call a write RPC; resolve once its broadcast has been applied locally. */
@@ -299,7 +439,11 @@ export class WorkspaceSync {
 
   private setStatus(s: ConnectionStatus) {
     this.status = s;
-    for (const fn of this.listeners) fn(s);
+    this.notify();
+  }
+
+  private notify() {
+    for (const fn of this.listeners) fn();
   }
 }
 

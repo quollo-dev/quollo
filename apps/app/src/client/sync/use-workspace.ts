@@ -1,35 +1,64 @@
-import { createContext, use, useEffect, useState, useSyncExternalStore } from "react";
+import { eq } from "@tanstack/db";
+import { useLiveQuery } from "@tanstack/react-db";
+import { createContext, use, useEffect, useSyncExternalStore } from "react";
 import type { Me } from "../api";
 import type { CreateDefaults } from "../components/create-issue";
 import { WorkspaceSync } from "./workspace-sync";
 
-/** One live sync per workspace id, kept while any component uses it. */
+/** One live sync per user and workspace, kept while any component uses it. */
 const cache = new Map<string, { sync: WorkspaceSync; refs: number }>();
 
-export function useWorkspaceSync(workspaceId: string): WorkspaceSync {
-  const [sync] = useState(() => {
-    const hit = cache.get(workspaceId);
-    if (hit) return hit.sync;
-    const entry = { sync: new WorkspaceSync(workspaceId), refs: 0 };
-    cache.set(workspaceId, entry);
-    return entry.sync;
-  });
+export function useWorkspaceSync(workspaceId: string, userId: string): WorkspaceSync {
+  const id = `${userId}:${workspaceId}`;
+  // Looked up on every render, not kept in state: switching workspace (or user) keeps this
+  // component mounted, and must move to the new sync rather than keep the old one.
+  let entry = cache.get(id);
+  if (!entry) {
+    entry = { sync: new WorkspaceSync(workspaceId, userId), refs: 0 };
+    cache.set(id, entry);
+  }
+  const sync = entry.sync;
   useEffect(() => {
-    const entry = cache.get(workspaceId);
+    const entry = cache.get(id);
     if (!entry) return;
     entry.refs++;
     return () => {
       entry.refs--;
       // Defer so a quick remount (StrictMode, route change) reuses the connection.
       setTimeout(() => {
-        if (entry.refs === 0 && cache.get(workspaceId) === entry) {
-          cache.delete(workspaceId);
+        if (entry.refs === 0 && cache.get(id) === entry) {
+          cache.delete(id);
           entry.sync.close();
         }
       }, 1000);
     };
-  }, [workspaceId]);
+  }, [id]);
   return sync;
+}
+
+/** One issue's comments, oldest first: cached ones at once, then refreshed from the server. */
+export function useIssueComments(sync: WorkspaceSync, issueId: string | undefined) {
+  useEffect(() => {
+    if (issueId) void sync.loadComments(issueId);
+  }, [sync, issueId]);
+  const { data = [] } = useLiveQuery({
+    query: (q) =>
+      issueId
+        ? q
+            .from({ c: sync.comments })
+            .where(({ c }) => eq(c.issueId, issueId))
+            .orderBy(({ c }) => c.createdAt)
+        : undefined,
+  });
+  return data;
+}
+
+/** Whether the sync has caught up with the server since it last connected. */
+export function useCaughtUp(sync: WorkspaceSync) {
+  return useSyncExternalStore(
+    (fn) => sync.onStatus(fn),
+    () => sync.caughtUp,
+  );
 }
 
 export function useConnectionStatus(sync: WorkspaceSync) {

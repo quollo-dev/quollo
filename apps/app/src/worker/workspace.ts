@@ -1,7 +1,7 @@
 import { Agent, type Connection, type ConnectionContext, callable, getCurrentAgent } from "agents";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import type { Actor, Change, ChangeMessage, Snapshot } from "../shared/model";
+import type { Actor, Change, ChangeMessage, CommentsReply, Snapshot } from "../shared/model";
 import migrations from "./db/migrations/migrations.js";
 import * as schema from "./db/schema";
 import { ACTOR_HEADER, decodeActor } from "./actor";
@@ -61,6 +61,14 @@ export class WorkspaceDO extends Agent<Env> {
   snapshot(): Snapshot {
     this.connActor();
     return this.#service.snapshot();
+  }
+
+  /** One issue's comments; the snapshot leaves them out. */
+  @callable()
+  comments(issueId: string): CommentsReply {
+    this.connActor();
+    const svc = this.#service;
+    return { version: svc.version(), comments: svc.commentsFor(issueId) };
   }
 
   /** `null` means the change log no longer covers `since`: reload the snapshot. */

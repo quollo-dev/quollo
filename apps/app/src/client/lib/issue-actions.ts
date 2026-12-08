@@ -84,13 +84,3 @@ export function addRelation(
 export function removeRelation(sync: WorkspaceSync, relation: Relation) {
   reportFailure(sync.relations.delete(relation.id));
 }
-
-/** Ids of issues blocked by at least one issue that is still open. */
-export function blockedIssueIds(relations: Relation[], issues: Issue[]): Set<string> {
-  const open = new Set(
-    issues.filter((i) => i.status !== "done" && i.status !== "canceled").map((i) => i.id),
-  );
-  return new Set(
-    relations.filter((r) => r.type === "blocks" && open.has(r.fromId)).map((r) => r.toId),
-  );
-}

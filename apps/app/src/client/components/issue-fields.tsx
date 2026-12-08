@@ -1,3 +1,5 @@
+import { type Collection, and, gt, not, eq } from "@tanstack/db";
+import { useLiveQuery } from "@tanstack/react-db";
 import { CalendarDays, Plus, Tag } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -362,7 +364,8 @@ export const RELATION_KIND_LABEL: Record<RelationKind, string> = {
 /** Two steps: pick the kind of relation, then the other issue. */
 export function RelationMenu(props: {
   issue: Issue;
-  issues: Issue[];
+  /** The workspace's issues; only read while the issue step is open. */
+  collection: Collection<Issue, string>;
   disabled?: boolean;
   onAdd: (kind: RelationKind, otherId: string) => void;
 }) {
@@ -370,9 +373,6 @@ export function RelationMenu(props: {
   const [step, setStep] = useState<
     { rect: DOMRect; kind: null } | { rect: DOMRect; kind: RelationKind } | null
   >(null);
-  const candidates = props.issues
-    .filter((i) => i.id !== props.issue.id && i.number !== 0)
-    .sort(byUpdated);
   return (
     <>
       <button
@@ -406,16 +406,12 @@ export function RelationMenu(props: {
               onClose={() => setStep((s) => (s?.kind === null ? null : s))}
             />
           ) : (
-            <MenuPanel<string>
+            <IssuePicker
               key="issue"
               rect={step.rect}
-              align="end"
               placeholder={`${RELATION_KIND_LABEL[step.kind]}…`}
-              items={candidates.map((i) => ({
-                value: i.id,
-                label: `${i.key} ${i.title}`,
-                icon: <StatusIcon status={i.status} />,
-              }))}
+              collection={props.collection}
+              excludeId={props.issue.id}
               onSelect={(id) => props.onAdd(step.kind, id)}
               onClose={() => setStep(null)}
             />
@@ -423,5 +419,38 @@ export function RelationMenu(props: {
           document.body,
         )}
     </>
+  );
+}
+
+/** The issue step of RelationMenu: subscribes to the issue list only while it is open. */
+function IssuePicker(props: {
+  rect: DOMRect;
+  placeholder: string;
+  collection: Collection<Issue, string>;
+  excludeId: string;
+  onSelect: (id: string) => void;
+  onClose: () => void;
+}) {
+  const { data: candidates = [] } = useLiveQuery({
+    query: (q) =>
+      q
+        .from({ i: props.collection })
+        // number 0: an optimistic issue the server hasn't numbered yet.
+        .where(({ i }) => and(not(eq(i.id, props.excludeId)), gt(i.number, 0)))
+        .orderBy(({ i }) => i.updatedAt, "desc"),
+  });
+  return (
+    <MenuPanel<string>
+      rect={props.rect}
+      align="end"
+      placeholder={props.placeholder}
+      items={candidates.map((i) => ({
+        value: i.id,
+        label: `${i.key} ${i.title}`,
+        icon: <StatusIcon status={i.status} />,
+      }))}
+      onSelect={props.onSelect}
+      onClose={props.onClose}
+    />
   );
 }

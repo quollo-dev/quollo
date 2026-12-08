@@ -1,3 +1,4 @@
+import { count, eq, inArray, not } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
@@ -32,10 +33,25 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   };
   const onList = router.state.location.pathname === `/${workspace.slug}`;
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
-  const { data: issues = [] } = useLiveQuery(() => sync.issues);
-  const myOpen = issues.filter(
-    (i) => i.assigneeId === me.id && (i.status === "todo" || i.status === "in_progress"),
-  ).length;
+  // Counts are aggregated live queries: an issue changing updates one number, not a rescan.
+  const { data: mine = [] } = useLiveQuery({
+    query: (q) =>
+      q
+        .from({ i: sync.issues })
+        .where(({ i }) => eq(i.assigneeId, me.id))
+        .where(({ i }) => inArray(i.status, ["todo", "in_progress"]))
+        .select(({ i }) => ({ n: count(i.id) })),
+  });
+  const myOpen = mine[0]?.n ?? 0;
+  const { data: openPerProject = [] } = useLiveQuery({
+    query: (q) =>
+      q
+        .from({ i: sync.issues })
+        .where(({ i }) => not(inArray(i.status, ["done", "canceled"])))
+        .groupBy(({ i }) => i.projectId)
+        .select(({ i }) => ({ projectId: i.projectId, n: count(i.id) })),
+  });
+  const openCount = new Map(openPerProject.map((r) => [r.projectId, r.n]));
   const ws = workspace.slug;
 
   // One indicator element slides (CSS transform) to whichever item is active. Measured after
@@ -168,11 +184,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
               active={onList && search.project === p.key}
               icon={<ProjectBadge project={p} />}
               label={p.name}
-              count={
-                issues.filter(
-                  (i) => i.projectId === p.id && i.status !== "done" && i.status !== "canceled",
-                ).length || undefined
-              }
+              count={openCount.get(p.id) || undefined}
             />
           ))}
           {projects.length === 0 && <p className="px-2 text-xs text-faint">No projects yet</p>}

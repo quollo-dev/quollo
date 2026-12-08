@@ -89,15 +89,18 @@ export type Change = {
   [E in Entity]: { version: number; entity: E; op: "upsert" | "delete"; row: EntityRow[E] };
 }[Entity];
 
+/** The whole workspace minus comments, which clients load per issue. */
 export type Snapshot = {
   version: number;
   projects: Project[];
   issues: Issue[];
   members: Member[];
-  comments: Comment[];
   labels: Label[];
   relations: Relation[];
 };
+
+/** Reply to the per-issue comments call; `version` is the workspace version it reflects. */
+export type CommentsReply = { version: number; comments: Comment[] };
 
 /** Broadcast frame. The `type` keeps it apart from the Agents SDK's own protocol frames. */
 export type ChangeMessage = { type: "quolo:changes"; changes: Change[] };

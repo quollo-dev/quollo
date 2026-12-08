@@ -1,6 +1,7 @@
 import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { api } from "./api";
 import { routeTree } from "./routeTree.gen";
 import "./styles.css";
 
@@ -9,6 +10,9 @@ const router = createRouter({
   defaultPreload: "intent",
   scrollRestoration: true,
 });
+
+// The stored /api/me answer went stale (signed out elsewhere, membership changed): re-run loaders.
+api.onMeChange(() => void router.invalidate());
 
 declare module "@tanstack/react-router" {
   interface Register {

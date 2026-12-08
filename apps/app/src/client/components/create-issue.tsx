@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Priority, Status } from "../../shared/model";
 import { createIssue } from "../lib/issue-actions";
+import { useIssueById } from "../sync/queries";
 import { useWorkspace } from "../sync/use-workspace";
 import {
   AssigneeMenu,
@@ -31,7 +32,6 @@ export function CreateIssueDialog({
   const { sync, me } = useWorkspace();
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   const { data: members = [] } = useLiveQuery(() => sync.members);
-  const { data: issues = [] } = useLiveQuery(() => sync.issues);
 
   const [projectId, setProjectId] = useState(defaults.projectId ?? projects[0]?.id ?? "");
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
@@ -43,7 +43,7 @@ export function CreateIssueDialog({
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [createMore, setCreateMore] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
-  const parent = defaults.parentId ? issues.find((i) => i.id === defaults.parentId) : undefined;
+  const parent = useIssueById(sync, defaults.parentId);
 
   const effectiveStatus =
     status && project && statusesFor(project).includes(status) ? status : statusesFor(project)[0]!;
