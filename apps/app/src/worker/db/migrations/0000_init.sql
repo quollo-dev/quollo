@@ -1,0 +1,86 @@
+CREATE TABLE `change_log` (
+	`version` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`entity` text NOT NULL,
+	`entity_id` text NOT NULL,
+	`op` text NOT NULL,
+	`row` text NOT NULL,
+	`at` integer DEFAULT (unixepoch() * 1000) NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `comments` (
+	`id` text PRIMARY KEY NOT NULL,
+	`issue_id` text NOT NULL,
+	`author_id` text NOT NULL,
+	`body` text NOT NULL,
+	`created_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX `comments_issue` ON `comments` (`issue_id`);--> statement-breakpoint
+CREATE TABLE `issue_labels` (
+	`issue_id` text NOT NULL,
+	`label_id` text NOT NULL,
+	PRIMARY KEY(`issue_id`, `label_id`)
+);
+--> statement-breakpoint
+CREATE TABLE `issue_relations` (
+	`from_id` text NOT NULL,
+	`to_id` text NOT NULL,
+	`type` text NOT NULL,
+	PRIMARY KEY(`from_id`, `to_id`, `type`)
+);
+--> statement-breakpoint
+CREATE INDEX `issue_relations_to` ON `issue_relations` (`to_id`);--> statement-breakpoint
+CREATE TABLE `issues` (
+	`id` text PRIMARY KEY NOT NULL,
+	`project_id` text NOT NULL,
+	`number` integer NOT NULL,
+	`title` text NOT NULL,
+	`description` text DEFAULT '' NOT NULL,
+	`status` text NOT NULL,
+	`priority` integer DEFAULT 0 NOT NULL,
+	`assignee_id` text,
+	`parent_id` text,
+	`due_date` text,
+	`created_by` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`assignee_id`) REFERENCES `members`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `issues_project_number` ON `issues` (`project_id`,`number`);--> statement-breakpoint
+CREATE INDEX `issues_parent` ON `issues` (`parent_id`);--> statement-breakpoint
+CREATE TABLE `labels` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`color` text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `labels_name_unique` ON `labels` (`name`);--> statement-breakpoint
+CREATE TABLE `members` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`avatar_url` text
+);
+--> statement-breakpoint
+CREATE TABLE `notifications` (
+	`id` text PRIMARY KEY NOT NULL,
+	`user_id` text NOT NULL,
+	`kind` text NOT NULL,
+	`issue_id` text,
+	`actor_id` text,
+	`read_at` integer,
+	`created_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX `notifications_user` ON `notifications` (`user_id`,`read_at`);--> statement-breakpoint
+CREATE TABLE `projects` (
+	`id` text PRIMARY KEY NOT NULL,
+	`key` text NOT NULL,
+	`name` text NOT NULL,
+	`backlog_enabled` integer DEFAULT true NOT NULL,
+	`next_number` integer DEFAULT 1 NOT NULL,
+	`created_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `projects_key_unique` ON `projects` (`key`);

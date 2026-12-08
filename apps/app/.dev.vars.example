@@ -1,0 +1,4 @@
+DEV_LOGIN=true
+SESSION_SECRET=dev-only-secret-change-me
+MCP_DEV_TOKEN=dev-mcp-token
+MCP_DEV_USER=dev

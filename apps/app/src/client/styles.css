@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic tokens; components only use these names. */
+@theme inline {
+  --color-canvas: var(--q-canvas);
+  --color-panel: var(--q-panel);
+  --color-raised: var(--q-raised);
+  --color-hover: var(--q-hover);
+  --color-selected: var(--q-selected);
+  --color-line: var(--q-line);
+  --color-fg: var(--q-fg);
+  --color-muted: var(--q-muted);
+  --color-faint: var(--q-faint);
+  --color-accent: var(--q-accent);
+  --color-accent-hover: var(--q-accent-hover);
+  --font-sans:
+    "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+:root {
+  --q-canvas: #ffffff;
+  --q-panel: #ececf0;
+  --q-raised: #ffffff;
+  --q-hover: #ececf0;
+  --q-selected: #e4e5f9;
+  --q-line: #e2e3e8;
+  --q-fg: #1b1c21;
+  --q-muted: #5d6070;
+  --q-faint: #9a9cab;
+  --q-accent: #5e6ad2;
+  --q-accent-hover: #6e79e0;
+  color-scheme: light;
+}
+
+.dark {
+  --q-canvas: #141519;
+  --q-panel: #08090a;
+  --q-raised: #18191c;
+  --q-hover: #1d1e23;
+  --q-selected: #232439;
+  --q-line: #26272c;
+  --q-fg: #eeeff1;
+  --q-muted: #a0a3ae;
+  --q-faint: #62656f;
+  --q-accent: #5e6ad2;
+  --q-accent-hover: #6e79e0;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-panel font-sans text-[13px] text-fg antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+
+::selection {
+  background: color-mix(in oklab, var(--q-accent) 35%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--q-line) transparent;
+}
+
+@keyframes q-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.98);
+  }
+}
+.animate-in {
+  animation: q-in 120ms ease-out;
+}
+
+/* Markdown */
+.prose-quolo {
+  @apply text-[13.5px] leading-relaxed text-fg;
+}
+.prose-quolo > * + * {
+  @apply mt-2.5;
+}
+.prose-quolo h1 {
+  @apply text-lg font-semibold;
+}
+.prose-quolo h2 {
+  @apply text-base font-semibold;
+}
+.prose-quolo h3 {
+  @apply text-sm font-semibold;
+}
+.prose-quolo a {
+  @apply text-accent underline-offset-2 hover:underline;
+}
+.prose-quolo ul {
+  @apply list-disc pl-5;
+}
+.prose-quolo ol {
+  @apply list-decimal pl-5;
+}
+.prose-quolo li + li {
+  @apply mt-1;
+}
+.prose-quolo code {
+  @apply rounded bg-hover px-1 py-0.5 font-mono text-[12px];
+}
+.prose-quolo pre {
+  @apply overflow-x-auto rounded-md border border-line bg-panel p-3;
+}
+.prose-quolo pre code {
+  @apply bg-transparent p-0;
+}
+.prose-quolo blockquote {
+  @apply border-l-2 border-line pl-3 text-muted;
+}
+.prose-quolo input[type="checkbox"] {
+  @apply mr-1.5 align-middle;
+}
+.prose-quolo table {
+  @apply w-full border-collapse text-[12.5px];
+}
+.prose-quolo th,
+.prose-quolo td {
+  @apply border border-line px-2 py-1 text-left;
+}
+
+.cmdk-group [cmdk-group-heading] {
+  @apply px-2.5 pt-2 pb-1 text-[11px] font-medium text-faint;
+}
+.prose-quolo ul:has(> li > input[type="checkbox"]) {
+  @apply list-none pl-0.5;
+}
+
+/*
+ * Active sidebar item: a single indicator that slides between items and flows into the main
+ * panel — panel fill, no borders, 16px concave fillets above and below where it meets the panel.
+ * Fillets are radial gradients confined to their own box, so nothing spills over the panel.
+ * Overlap = sidebar padding-right (12px) + 1px to avoid a sub-pixel seam.
+ */
+.nav-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: -13px;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--q-canvas);
+  border-radius: 10px 0 0 10px;
+  will-change: transform;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 120ms ease;
+}
+.nav-indicator::before,
+.nav-indicator::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: 16px;
+  height: 16px;
+}
+.nav-indicator::before {
+  top: -16px;
+  background: radial-gradient(circle at 0 0, transparent 15.5px, var(--q-canvas) 16px);
+}
+.nav-indicator::after {
+  bottom: -16px;
+  background: radial-gradient(circle at 0 100%, transparent 15.5px, var(--q-canvas) 16px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-indicator {
+    transition: none;
+  }
+}

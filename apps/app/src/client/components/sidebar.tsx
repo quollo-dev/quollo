@@ -1,0 +1,258 @@
+import { useLiveQuery } from "@tanstack/react-db";
+import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import {
+  ChevronDown,
+  Columns3,
+  LayoutList,
+  LogOut,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  User,
+} from "lucide-react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { api } from "../api";
+import { toggleTheme, useTheme } from "../lib/theme";
+import { useConnectionStatus, useWorkspace } from "../sync/use-workspace";
+import { ProjectBadge } from "./issue-fields";
+import { Menu } from "./menu";
+import { Avatar, Kbd, cx } from "./ui";
+
+export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
+  const { sync, workspace, workspaces, me, openCreate, openPalette } = useWorkspace();
+  const status = useConnectionStatus(sync);
+  const theme = useTheme();
+  const router = useRouter();
+  const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as {
+    assignee?: string;
+    view?: string;
+    project?: string;
+  };
+  const onList = router.state.location.pathname === `/${workspace.slug}`;
+  const { data: projects = [] } = useLiveQuery(() => sync.projects);
+  const { data: issues = [] } = useLiveQuery(() => sync.issues);
+  const myOpen = issues.filter(
+    (i) => i.assigneeId === me.id && (i.status === "todo" || i.status === "in_progress"),
+  ).length;
+  const ws = workspace.slug;
+
+  // One indicator element slides (CSS transform) to whichever item is active. Measured after
+  // every render, since items move as projects load.
+  const listRef = useRef<HTMLDivElement>(null);
+  const indicatorRef = useRef<HTMLDivElement>(null);
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const ind = indicatorRef.current;
+    if (!list || !ind) return;
+    const active = list.querySelector<HTMLElement>("[data-active]");
+    if (!active) {
+      ind.style.opacity = "0";
+      placed.current = false;
+      return;
+    }
+    const top = active.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    // First placement jumps; later ones animate.
+    ind.style.transition = placed.current ? "" : "none";
+    ind.style.transform = `translateY(${top}px)`;
+    ind.style.height = `${active.offsetHeight}px`;
+    ind.style.opacity = "1";
+    placed.current = true;
+  });
+
+  return (
+    <aside className="relative z-10 flex w-60 shrink-0 flex-col gap-4 py-3 pl-3 pr-3">
+      <div className="flex items-center gap-1">
+        <Menu
+          placeholder="Switch workspace…"
+          value={workspace.slug}
+          onSelect={(slug) =>
+            slug === "__new"
+              ? navigate({ to: "/" })
+              : navigate({ to: "/$ws", params: { ws: slug } })
+          }
+          items={[
+            ...workspaces.map((w) => ({
+              value: w.slug,
+              label: w.name,
+              icon: <WorkspaceMark name={w.name} />,
+              hint: w.role,
+            })),
+            {
+              value: "__new",
+              label: "Create or join workspace…",
+              icon: <Plus className="size-4 text-muted" />,
+            },
+          ]}
+          trigger={(open) => (
+            <button
+              type="button"
+              onClick={open}
+              className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
+            >
+              <WorkspaceMark name={workspace.name} />
+              <span className="truncate text-[13px] font-semibold">{workspace.name}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-faint" />
+            </button>
+          )}
+        />
+        <button
+          type="button"
+          title="Create issue (C)"
+          disabled={workspace.role === "readonly"}
+          onClick={() => openCreate()}
+          className="flex size-8 items-center justify-center rounded-md border border-line bg-raised text-muted shadow-sm hover:text-fg disabled:opacity-40"
+        >
+          <Plus className="size-4" />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        onClick={openPalette}
+        className="flex h-8 items-center gap-2 rounded-md border border-line px-2 text-[13px] text-faint hover:text-muted"
+      >
+        <Search className="size-3.5" />
+        <span className="flex-1 text-left">Search</span>
+        <Kbd>⌘K</Kbd>
+      </button>
+
+      <div ref={listRef} className="relative flex flex-col gap-4">
+        <div ref={indicatorRef} className="nav-indicator" aria-hidden />
+        <nav className="flex flex-col gap-0.5">
+          <NavItem
+            ws={ws}
+            to={{ assignee: "me" }}
+            active={onList && search.assignee === "me" && !search.project}
+            icon={<User />}
+            label="My issues"
+            count={myOpen || undefined}
+          />
+          <NavItem
+            ws={ws}
+            to={{}}
+            active={onList && !search.assignee && !search.project && search.view !== "board"}
+            icon={<LayoutList />}
+            label="All issues"
+          />
+          <NavItem
+            ws={ws}
+            to={{ view: "board" }}
+            active={onList && search.view === "board" && !search.project && !search.assignee}
+            icon={<Columns3 />}
+            label="Board"
+          />
+        </nav>
+
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-faint">
+            Projects
+            {workspace.role === "admin" && (
+              <button
+                type="button"
+                title="New project"
+                onClick={onNewProject}
+                className="rounded p-0.5 hover:bg-hover hover:text-fg"
+              >
+                <Plus className="size-3.5" />
+              </button>
+            )}
+          </div>
+          {projects.map((p) => (
+            <NavItem
+              ws={ws}
+              key={p.id}
+              to={{ project: p.key }}
+              active={onList && search.project === p.key}
+              icon={<ProjectBadge project={p} />}
+              label={p.name}
+              count={
+                issues.filter(
+                  (i) => i.projectId === p.id && i.status !== "done" && i.status !== "canceled",
+                ).length || undefined
+              }
+            />
+          ))}
+          {projects.length === 0 && <p className="px-2 text-xs text-faint">No projects yet</p>}
+        </div>
+      </div>
+
+      <div className="mt-auto flex items-center gap-2 px-1">
+        <Avatar name={me.name} size={22} />
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="truncate text-[13px] font-medium">{me.name}</div>
+          <div className="flex items-center gap-1.5 text-[11px] text-faint">
+            <span
+              className={cx(
+                "size-1.5 rounded-full",
+                status === "online"
+                  ? "bg-emerald-500"
+                  : status === "offline"
+                    ? "bg-red-500"
+                    : "bg-amber-500",
+              )}
+            />
+            {status === "online" ? "Live" : status === "offline" ? "Reconnecting…" : "Connecting…"}{" "}
+            · {workspace.role}
+          </div>
+        </div>
+        <button
+          type="button"
+          title="Toggle theme"
+          onClick={toggleTheme}
+          className="rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
+        >
+          {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+        </button>
+        <button
+          type="button"
+          title="Sign out"
+          onClick={async () => {
+            await api.logout();
+            await router.invalidate();
+            await navigate({ to: "/" });
+          }}
+          className="rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
+        >
+          <LogOut className="size-3.5" />
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function NavItem(props: {
+  ws: string;
+  to: { assignee?: string; view?: "board"; project?: string };
+  active: boolean;
+  icon: ReactNode;
+  label: string;
+  count?: number;
+}) {
+  return (
+    <Link
+      to="/$ws"
+      params={{ ws: props.ws }}
+      search={props.to}
+      data-active={props.active || undefined}
+      className={cx(
+        "relative z-[1] flex h-7 items-center gap-2 rounded-md px-2 text-[13px] transition-colors [&_svg]:size-4",
+        props.active ? "text-fg" : "text-muted hover:bg-hover hover:text-fg",
+      )}
+    >
+      {props.icon}
+      <span className="flex-1 truncate">{props.label}</span>
+      {props.count !== undefined && <span className="text-xs text-faint">{props.count}</span>}
+    </Link>
+  );
+}
+
+export function WorkspaceMark({ name }: { name: string }) {
+  return (
+    <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-accent text-[11px] font-bold text-white">
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}

@@ -1,0 +1,140 @@
+import { Check } from "lucide-react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { cx } from "./ui";
+
+export type MenuItem<V> = { value: V; label: string; icon?: ReactNode; hint?: string };
+
+/**
+ * A searchable popover menu (Linear's property pickers): type to filter, arrows to move, Enter to pick.
+ * Renders in a portal so it is never clipped by scrolling rows.
+ */
+export function Menu<V>(props: {
+  trigger: (open: () => void) => ReactNode;
+  items: MenuItem<V>[];
+  value?: V;
+  onSelect: (value: V) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  align?: "start" | "end";
+}) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  const open = () => {
+    if (!props.disabled && anchor.current) setRect(anchor.current.getBoundingClientRect());
+  };
+  return (
+    <>
+      <span ref={anchor} className="inline-flex" onClick={(e) => e.stopPropagation()}>
+        {props.trigger(open)}
+      </span>
+      {rect &&
+        createPortal(
+          <MenuPanel {...props} rect={rect} onClose={() => setRect(null)} />,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function MenuPanel<V>(props: {
+  rect: DOMRect;
+  items: MenuItem<V>[];
+  value?: V;
+  onSelect: (value: V) => void;
+  onClose: () => void;
+  placeholder?: string;
+  align?: "start" | "end";
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const panel = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: props.rect.bottom + 4, left: props.rect.left });
+  const items = props.items.filter((i) => i.label.toLowerCase().includes(query.toLowerCase()));
+
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let left = props.align === "end" ? props.rect.right - w : props.rect.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    let top = props.rect.bottom + 4;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, props.rect.top - h - 4);
+    setPos({ top, left });
+  }, [props.rect, props.align]);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!panel.current?.contains(e.target as Node)) props.onClose();
+    };
+    const t = setTimeout(() => document.addEventListener("mousedown", onDown));
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [props.onClose]);
+
+  const pick = (item: MenuItem<V> | undefined) => {
+    if (!item) return;
+    props.onSelect(item.value);
+    props.onClose();
+  };
+
+  return (
+    <div
+      ref={panel}
+      className="fixed z-50 w-56 overflow-hidden rounded-lg border border-line bg-raised shadow-xl shadow-black/30 animate-in"
+      style={pos}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <input
+        autoFocus
+        className="h-9 w-full border-b border-line bg-transparent px-3 text-[13px] outline-none placeholder:text-faint"
+        placeholder={props.placeholder ?? "Filter…"}
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setActive(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActive((a) => Math.min(a + 1, items.length - 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((a) => Math.max(a - 1, 0));
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            pick(items[active]);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onClose();
+          }
+        }}
+      />
+      <ul className="max-h-72 overflow-y-auto p-1">
+        {items.map((item, i) => (
+          <li key={String(item.value)}>
+            <button
+              type="button"
+              className={cx(
+                "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px]",
+                i === active ? "bg-hover text-fg" : "text-muted",
+              )}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => pick(item)}
+            >
+              {item.icon}
+              <span className="flex-1 truncate text-fg">{item.label}</span>
+              {item.hint && <span className="text-xs text-faint">{item.hint}</span>}
+              {props.value === item.value && <Check className="size-3.5 text-muted" />}
+            </button>
+          </li>
+        ))}
+        {items.length === 0 && <li className="px-2 py-2 text-xs text-faint">No matches</li>}
+      </ul>
+    </div>
+  );
+}

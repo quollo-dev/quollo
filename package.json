@@ -1,0 +1,19 @@
+{
+  "name": "quolo",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@11.1.2",
+  "scripts": {
+    "dev": "pnpm --filter @quolo/app dev",
+    "build": "pnpm --filter @quolo/app build",
+    "test": "pnpm --filter @quolo/app test",
+    "typecheck": "pnpm --filter @quolo/app typecheck",
+    "lint": "oxlint",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0"
+  }
+}

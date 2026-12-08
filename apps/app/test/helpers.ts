@@ -1,0 +1,38 @@
+import { env, runInDurableObject } from "cloudflare:test";
+import { getAgentByName } from "agents";
+import { drizzle } from "drizzle-orm/durable-sqlite";
+import type { Actor } from "../src/shared/model";
+import * as schema from "../src/worker/db/schema";
+import { WorkspaceService } from "../src/worker/service/workspace-service";
+import type { WorkspaceDO } from "../src/worker/workspace";
+
+let n = 0;
+export const uniqueName = (p: string) => `${p}-${Date.now().toString(36)}-${n++}`;
+
+export const actor = (role: Actor["role"] = "admin", userId = "u-admin"): Actor => ({
+  userId,
+  role,
+  name: userId,
+  avatarUrl: null,
+});
+
+/** A fresh workspace DO (migrated via onStart) plus a service bound to its storage. */
+export async function workspace() {
+  const stub = await getAgentByName(env.Workspace, uniqueName("ws"));
+  const withService = <T>(fn: (svc: WorkspaceService) => T) =>
+    runInDurableObject(stub, (_i: WorkspaceDO, state) => fn(new WorkspaceService(drizzle(state.storage, { schema }))));
+  return { stub, withService };
+}
+
+/**
+ * The error message of a rejected call, or null. Durable Object RPC promises reject "remotely",
+ * and `expect(...).rejects` leaves an unhandled copy behind, so catch explicitly.
+ */
+export async function errorOf(fn: () => Promise<unknown>): Promise<string | null> {
+  try {
+    await fn();
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}

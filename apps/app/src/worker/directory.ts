@@ -1,0 +1,75 @@
+import type { Actor, Role } from "../shared/model";
+
+/** Global directory (D1): who exists, which workspaces exist, and who belongs where with which role. */
+
+export type DirUser = { id: string; name: string; avatarUrl: string | null };
+export type DirMembership = { workspaceId: string; slug: string; name: string; role: Role };
+
+export async function getUser(db: D1Database, userId: string): Promise<DirUser | null> {
+  return db
+    .prepare("SELECT id, name, avatar_url AS avatarUrl FROM users WHERE id = ?")
+    .bind(userId)
+    .first<DirUser>();
+}
+
+export async function upsertUser(
+  db: D1Database,
+  u: { provider: string; subject: string; name: string; avatarUrl: string | null },
+): Promise<DirUser> {
+  const row = await db
+    .prepare(
+      `INSERT INTO users (id, provider, subject, name, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (provider, subject) DO UPDATE SET name = excluded.name, avatar_url = excluded.avatar_url
+       RETURNING id, name, avatar_url AS avatarUrl`,
+    )
+    .bind(crypto.randomUUID(), u.provider, u.subject, u.name, u.avatarUrl, Date.now())
+    .first<DirUser>();
+  return row!;
+}
+
+export async function listMemberships(db: D1Database, userId: string): Promise<DirMembership[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT w.id AS workspaceId, w.slug, w.name, m.role FROM memberships m
+       JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.name`,
+    )
+    .bind(userId)
+    .all<DirMembership>();
+  return results;
+}
+
+export async function createWorkspace(
+  db: D1Database,
+  ownerId: string,
+  w: { slug: string; name: string },
+): Promise<DirMembership> {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await db.batch([
+    db
+      .prepare("INSERT INTO workspaces (id, slug, name, created_at) VALUES (?, ?, ?, ?)")
+      .bind(id, w.slug, w.name, now),
+    db
+      .prepare(
+        "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'admin', ?)",
+      )
+      .bind(ownerId, id, now),
+  ]);
+  return { workspaceId: id, slug: w.slug, name: w.name, role: "admin" };
+}
+
+/** The actor for `userId` inside `workspaceId`, or null if they are not a member. */
+export async function resolveActor(
+  db: D1Database,
+  userId: string,
+  workspaceId: string,
+): Promise<Actor | null> {
+  const row = await db
+    .prepare(
+      `SELECT u.id AS userId, u.name, u.avatar_url AS avatarUrl, m.role FROM memberships m
+       JOIN users u ON u.id = m.user_id WHERE m.user_id = ? AND m.workspace_id = ?`,
+    )
+    .bind(userId, workspaceId)
+    .first<Actor>();
+  return row ?? null;
+}

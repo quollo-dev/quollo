@@ -1,0 +1,157 @@
+import { useLiveQuery } from "@tanstack/react-db";
+import { useNavigate } from "@tanstack/react-router";
+import { Command } from "cmdk";
+import { Columns3, Inbox, LayoutList, Moon, Plus, Search, User } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { Issue } from "../../shared/model";
+import { toggleTheme } from "../lib/theme";
+import { useWorkspace } from "../sync/use-workspace";
+import { StatusIcon } from "./icons";
+import { Overlay } from "./create-issue";
+
+/**
+ * ⌘K: jump to any issue (title/key from the live collection, plus server full-text search over
+ * descriptions), or run a command.
+ */
+export function CommandPalette({
+  onClose,
+  onCreate,
+}: {
+  onClose: () => void;
+  onCreate: () => void;
+}) {
+  const { sync, workspace } = useWorkspace();
+  const navigate = useNavigate();
+  const { data: issues = [] } = useLiveQuery(() => sync.issues);
+  const [query, setQuery] = useState("");
+  const [remote, setRemote] = useState<Issue[]>([]);
+
+  useEffect(() => {
+    if (query.trim().length < 2) {
+      setRemote([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      sync.search(query).then(setRemote, () => setRemote([]));
+    }, 150);
+    return () => clearTimeout(t);
+  }, [query, sync]);
+
+  const results = useMemo(() => {
+    const q = query.toLowerCase().trim();
+    const local = q
+      ? issues.filter((i) => i.title.toLowerCase().includes(q) || i.key.toLowerCase().startsWith(q))
+      : [...issues].sort((a, b) => b.updatedAt - a.updatedAt);
+    const seen = new Set(local.map((i) => i.id));
+    return [...local, ...remote.filter((i) => !seen.has(i.id))].slice(0, 30);
+  }, [issues, remote, query]);
+
+  const go = (fn: () => void) => {
+    fn();
+    onClose();
+  };
+  const ws = workspace.slug;
+
+  return (
+    <Overlay onClose={onClose} wide>
+      <Command
+        shouldFilter={false}
+        loop
+        className="flex flex-col"
+        onKeyDown={(e) => e.key === "Escape" && onClose()}
+      >
+        <div className="flex items-center gap-2 border-b border-line px-4">
+          <Search className="size-4 text-faint" />
+          <Command.Input
+            autoFocus
+            value={query}
+            onValueChange={setQuery}
+            placeholder="Search issues or type a command…"
+            className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-faint"
+          />
+        </div>
+        <Command.List className="max-h-[50vh] overflow-y-auto p-1.5">
+          <Command.Empty className="px-3 py-6 text-center text-[13px] text-faint">
+            No results
+          </Command.Empty>
+          {!query && (
+            <Command.Group heading="Commands" className="cmdk-group">
+              <Item
+                icon={<Plus />}
+                label="Create issue"
+                shortcut="C"
+                onSelect={() => go(onCreate)}
+              />
+              <Item
+                icon={<User />}
+                label="Go to My issues"
+                onSelect={() =>
+                  go(() => navigate({ to: "/$ws", params: { ws }, search: { assignee: "me" } }))
+                }
+              />
+              <Item
+                icon={<LayoutList />}
+                label="Go to All issues"
+                onSelect={() => go(() => navigate({ to: "/$ws", params: { ws }, search: {} }))}
+              />
+              <Item
+                icon={<Columns3 />}
+                label="Go to Board"
+                onSelect={() =>
+                  go(() => navigate({ to: "/$ws", params: { ws }, search: { view: "board" } }))
+                }
+              />
+              <Item
+                icon={<Moon />}
+                label="Toggle light / dark theme"
+                onSelect={() => go(toggleTheme)}
+              />
+              <Item
+                icon={<Inbox />}
+                label="Switch workspace"
+                onSelect={() => go(() => navigate({ to: "/" }))}
+              />
+            </Command.Group>
+          )}
+          {results.length > 0 && (
+            <Command.Group heading={query ? "Issues" : "Recent issues"} className="cmdk-group">
+              {results.map((issue) => (
+                <Command.Item
+                  key={issue.id}
+                  value={issue.id}
+                  onSelect={() =>
+                    go(() => navigate({ to: "/$ws/issue/$key", params: { ws, key: issue.key } }))
+                  }
+                  className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] data-[selected=true]:bg-hover"
+                >
+                  <StatusIcon status={issue.status} />
+                  <span className="w-14 shrink-0 text-xs text-faint">{issue.key}</span>
+                  <span className="truncate">{issue.title}</span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+          )}
+        </Command.List>
+      </Command>
+    </Overlay>
+  );
+}
+
+function Item(props: {
+  icon: React.ReactElement;
+  label: string;
+  shortcut?: string;
+  onSelect: () => void;
+}) {
+  return (
+    <Command.Item
+      value={props.label}
+      onSelect={props.onSelect}
+      className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] text-fg data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:text-muted"
+    >
+      {props.icon}
+      <span className="flex-1">{props.label}</span>
+      {props.shortcut && <span className="text-xs text-faint">{props.shortcut}</span>}
+    </Command.Item>
+  );
+}
