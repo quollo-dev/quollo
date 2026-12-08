@@ -66,7 +66,7 @@ function fetchMe(): Promise<Me | null> {
 }
 
 /** Ask the server; if the answer differs from the stored one we rendered with, tell listeners. */
-function revalidateMe(stale: Me) {
+function revalidateMe(stale: Me | null) {
   const gen = meGeneration;
   fetchMe().then(
     (fresh) => {
@@ -102,6 +102,11 @@ export const api = {
       throw e;
     }));
   },
+  /**
+   * Re-ask the server now (e.g. a workspace socket keeps failing: maybe we were removed).
+   * Prunes caches of workspaces we left, and fires `onMeChange` if anything changed.
+   */
+  refreshMe: () => revalidateMe(storedMe()),
   /** Called when the server's answer differs from the stored one (e.g. invalidate the router). */
   onMeChange: (fn: () => void) => {
     meListeners.add(fn);

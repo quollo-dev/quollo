@@ -1,6 +1,13 @@
 import { createCollection, type Collection, type SyncConfig } from "@tanstack/db";
 import { AgentClient } from "agents/client";
 import { LocalCache } from "./local-cache";
+import { api } from "../api";
+import {
+  CLOSE_REVOKED,
+  CLOSE_UNAUTHENTICATED,
+  CONNECTION_EXPIRED,
+  MAX_CONNECTION_AGE_MS,
+} from "../../shared/model";
 import type {
   AddCommentInput,
   Change,
@@ -60,6 +67,9 @@ export class WorkspaceSync {
   private catchingUp: Promise<void> | null = null;
   private waiters: { version: number; resolve: () => void }[] = [];
   private listeners = new Set<() => void>();
+  /** Reconnects before the server's max connection age, so calls never hit an expired socket. */
+  private renewTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastMeCheck = 0;
   status: ConnectionStatus = "connecting";
   /**
    * True once this connection has caught up with the server (snapshot or change log). Until
@@ -160,14 +170,23 @@ export class WorkspaceSync {
     this.client.addEventListener("open", () => {
       this.setStatus("online");
       void this.load();
+      clearTimeout(this.renewTimer);
+      this.renewTimer = setTimeout(() => this.client.reconnect(), RENEW_AFTER_MS);
     });
     this.client.addEventListener("close", (e: CloseEvent) => {
+      clearTimeout(this.renewTimer);
+      if (this.status === "revoked") return;
       this.caughtUp = false;
       this.setStatus("offline");
-      // 4401: not allowed in: don't keep this workspace's data around. (A revoked membership is
-      // refused by the Worker with an HTTP 403 before the upgrade, so it never shows up here as a
-      // close code: api.me() prunes those caches instead.)
-      if (e.code === 4401) void this.cache.destroy();
+      // Not allowed in, or removed while connected: AgentClient stops reconnecting on these.
+      if (e.code === CLOSE_UNAUTHENTICATED || e.code === CLOSE_REVOKED) return this.revoke();
+      // Any other close reconnects and resyncs on "open". If we were removed meanwhile, the
+      // Worker refuses the upgrade with a 403 the browser can't see (it's just another failed
+      // attempt), so ask /api/me: that prunes the cache and moves the UI off this workspace.
+      if (Date.now() - this.lastMeCheck > ME_CHECK_INTERVAL_MS) {
+        this.lastMeCheck = Date.now();
+        api.refreshMe();
+      }
     });
     this.client.addEventListener("message", (e: MessageEvent) => this.onMessage(e.data));
   }
@@ -216,6 +235,7 @@ export class WorkspaceSync {
   }
 
   close() {
+    clearTimeout(this.renewTimer);
     this.client.close();
     this.cache.close();
     for (const c of [
@@ -429,8 +449,30 @@ export class WorkspaceSync {
   }
 
   /** Call a write RPC; resolve once its broadcast has been applied locally. */
+  /** No longer a member: drop every row, here and in IndexedDB, and stop. */
+  private revoke() {
+    this.setStatus("revoked");
+    this.client.close();
+    for (const [entity, sink] of this.sinks) {
+      sink.begin({ snapshot: true });
+      sink.commit();
+      if (entity === "comment") this.syncedComments.clear();
+    }
+    void this.cache.destroy();
+    api.refreshMe();
+  }
+
   private async mutate(method: string, input: unknown): Promise<unknown> {
-    const result = (await this.client.call(method, [input])) as { version: number };
+    let result: { version: number };
+    try {
+      result = (await this.client.call(method, [input])) as { version: number };
+    } catch (e) {
+      // The socket outlived its max age (e.g. the laptop slept through the renew timer). The
+      // server did nothing and closes it right after this reply: retry once it has reconnected.
+      if ((e as Error)?.message !== CONNECTION_EXPIRED) throw e;
+      await new Promise((resolve) => this.client.addEventListener("open", resolve, { once: true }));
+      result = (await this.client.call(method, [input])) as { version: number };
+    }
     if (result.version > this.version) {
       await new Promise<void>((resolve) => this.waiters.push({ version: result.version, resolve }));
     }
@@ -447,4 +489,7 @@ export class WorkspaceSync {
   }
 }
 
-export type ConnectionStatus = "connecting" | "online" | "offline";
+export type ConnectionStatus = "connecting" | "online" | "offline" | "revoked";
+
+const RENEW_AFTER_MS = MAX_CONNECTION_AGE_MS - 5 * 60 * 1000;
+const ME_CHECK_INTERVAL_MS = 30_000;

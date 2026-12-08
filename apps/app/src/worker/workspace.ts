@@ -1,13 +1,30 @@
 import { Agent, type Connection, type ConnectionContext, callable, getCurrentAgent } from "agents";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import type { Actor, Change, ChangeMessage, CommentsReply, Snapshot } from "../shared/model";
+import {
+  type Actor,
+  type Change,
+  type ChangeMessage,
+  CLOSE_REAUTHENTICATE,
+  CLOSE_REVOKED,
+  CLOSE_UNAUTHENTICATED,
+  type CommentsReply,
+  CONNECTION_EXPIRED,
+  MAX_CONNECTION_AGE_MS,
+  type Snapshot,
+} from "../shared/model";
 import migrations from "./db/migrations/migrations.js";
 import * as schema from "./db/schema";
 import { ACTOR_HEADER, decodeActor } from "./actor";
 import { WorkspaceService } from "./service/workspace-service";
 
-type ConnState = { actor: Actor };
+type ConnState = { actor: Actor; connectedAt: number };
+
+export function isExpired(state: ConnState | null | undefined, now = Date.now()): boolean {
+  // A state without connectedAt (written before it existed) has no known age: treat it as expired.
+  if (!state || typeof state.connectedAt !== "number") return true;
+  return now - state.connectedAt > MAX_CONNECTION_AGE_MS;
+}
 
 /** Operations agents (MCP) and the Worker can run over Durable Object RPC on behalf of an actor. */
 export type WorkspaceOp =
@@ -48,10 +65,10 @@ export class WorkspaceDO extends Agent<Env> {
   onConnect(connection: Connection, ctx: ConnectionContext) {
     const actor = decodeActor(ctx.request.headers.get(ACTOR_HEADER));
     if (!actor) {
-      connection.close(4401, "unauthenticated");
+      connection.close(CLOSE_UNAUTHENTICATED, "unauthenticated");
       return;
     }
-    connection.setState({ actor } satisfies ConnState);
+    connection.setState({ actor, connectedAt: Date.now() } satisfies ConnState);
     this.publish(this.#service.ensureMember(actor));
   }
 
@@ -155,6 +172,22 @@ export class WorkspaceDO extends Agent<Env> {
 
   // ---------- Durable Object RPC (Worker / MCP), not reachable over WebSocket ----------
 
+  /**
+   * Close every socket `userId` has open so they reconnect with their current role. Call this
+   * after changing their membership in D1 (`removed`: they are no longer a member).
+   * Returns how many sockets were closed.
+   */
+  reauthorize(userId: string, removed = false): number {
+    let closed = 0;
+    for (const conn of this.getConnections<ConnState>()) {
+      if (conn.state?.actor.userId !== userId) continue;
+      if (removed) conn.close(CLOSE_REVOKED, "membership revoked");
+      else conn.close(CLOSE_REAUTHENTICATE, "reauthenticate");
+      closed++;
+    }
+    return closed;
+  }
+
   async run(actor: Actor, req: WorkspaceOp): Promise<unknown> {
     const svc = this.#service;
     this.publish(svc.ensureMember(actor));
@@ -219,9 +252,16 @@ export class WorkspaceDO extends Agent<Env> {
 
   private connActor(): Actor {
     const { connection } = getCurrentAgent();
-    const actor = (connection as Connection<ConnState> | undefined)?.state?.actor;
-    if (!actor) throw new Error("unauthenticated");
-    return actor;
+    const conn = connection as Connection<ConnState> | undefined;
+    const state = conn?.state;
+    if (!state?.actor) throw new Error("unauthenticated");
+    if (isExpired(state)) {
+      // Close after this call's error reply is sent, so the client sees CONNECTION_EXPIRED
+      // (nothing was done, safe to retry) and not an ambiguous "Connection closed".
+      setTimeout(() => conn!.close(CLOSE_REAUTHENTICATE, "reauthenticate"), 0);
+      throw new Error(CONNECTION_EXPIRED);
+    }
+    return state.actor;
   }
 
   private publishResult<T extends { changes: Change[] }>({ changes, ...rest }: T) {
@@ -232,7 +272,15 @@ export class WorkspaceDO extends Agent<Env> {
   /** Broadcast changes to every connection; returns the newest version (or 0 if none). */
   private publish(changes: Change[]): number {
     if (changes.length === 0) return 0;
-    this.broadcast(JSON.stringify({ type: "quolo:changes", changes } satisfies ChangeMessage));
+    // Sockets past their max age get no new data: close them so they reconnect and re-authorize.
+    const expired: string[] = [];
+    for (const conn of this.getConnections<ConnState>()) {
+      // No state yet: the socket is still inside onConnect (or was just refused there), not old.
+      if (!conn.state || !isExpired(conn.state)) continue;
+      conn.close(CLOSE_REAUTHENTICATE, "reauthenticate");
+      expired.push(conn.id);
+    }
+    this.broadcast(JSON.stringify({ type: "quolo:changes", changes } satisfies ChangeMessage), expired);
     return changes[changes.length - 1]!.version;
   }
 }

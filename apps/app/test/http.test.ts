@@ -1,6 +1,13 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { ChangeMessage, Issue } from "../src/shared/model";
+import {
+  type ChangeMessage,
+  CLOSE_REAUTHENTICATE,
+  CLOSE_REVOKED,
+  type Issue,
+  MAX_CONNECTION_AGE_MS,
+} from "../src/shared/model";
+import { isExpired } from "../src/worker/workspace";
 import { createWorkspace, upsertUser } from "../src/worker/directory";
 import { uniqueName } from "./helpers";
 
@@ -63,6 +70,68 @@ describe("workspace access", () => {
 
     await expect.poll(() => received.flatMap((m) => m.changes).map((c) => c.entity)).toContain("issue");
     socket.close();
+  });
+
+  it("reauthorize closes only that member's sockets: reconnect on role change, revoke on removal", async () => {
+    const owner = await devLogin(uniqueName("owner"));
+    const member = await devLogin(uniqueName("member"));
+    const ws = await createWorkspace(env.DIRECTORY, owner.userId, { slug: uniqueName("w"), name: "W" });
+    await env.DIRECTORY.prepare(
+      "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'user', ?)",
+    )
+      .bind(member.userId, ws.workspaceId, Date.now())
+      .run();
+
+    /** Opens a socket and waits for an RPC round trip, so onConnect has registered it. */
+    const connect = async (cookie: string) => {
+      const res = await SELF.fetch(`https://quolo.test/agents/workspace/${ws.workspaceId}`, {
+        headers: { Upgrade: "websocket", cookie },
+      });
+      const socket = res.webSocket!;
+      let closeCode: number | null = null;
+      const closed = new Promise<number>((resolve) =>
+        socket.addEventListener("close", (e) => resolve((closeCode = e.code))),
+      );
+      const replies = new Map<string, (ok: boolean) => void>();
+      socket.addEventListener("message", (e) => {
+        const msg = JSON.parse(e.data as string);
+        if (msg.type === "rpc" && msg.done !== false) replies.get(msg.id)?.(msg.success);
+      });
+      socket.accept();
+      const ping = () =>
+        new Promise<boolean>((resolve) => {
+          const id = crypto.randomUUID();
+          replies.set(id, resolve);
+          socket.send(JSON.stringify({ type: "rpc", id, method: "snapshot", args: [] }));
+        });
+      expect(await ping()).toBe(true);
+      // Wrapped in an object: an async function returning `closed` itself would await it.
+      return { closed, ping, isOpen: () => closeCode === null };
+    };
+
+    const ownerSocket = await connect(owner.cookie);
+    const memberSocket = await connect(member.cookie);
+    const { getAgentByName } = await import("agents");
+    const stub = await getAgentByName(env.Workspace, ws.workspaceId);
+
+    // Role change: only the member's socket is closed, with the reconnect code.
+    expect(await stub.reauthorize(member.userId)).toBe(1);
+    expect(await memberSocket.closed).toBe(CLOSE_REAUTHENTICATE);
+    expect(ownerSocket.isOpen()).toBe(true);
+    expect(await ownerSocket.ping()).toBe(true);
+
+    // Removal: the owner's socket is closed with the revoked code.
+    expect(await stub.reauthorize(owner.userId, true)).toBe(1);
+    expect(await ownerSocket.closed).toBe(CLOSE_REVOKED);
+  });
+});
+
+describe("connection age", () => {
+  it("expires connections after the max age", () => {
+    const state = { actor: { userId: "u", role: "user" as const, name: "u", avatarUrl: null }, connectedAt: 0 };
+    expect(isExpired(state, MAX_CONNECTION_AGE_MS)).toBe(false);
+    expect(isExpired(state, MAX_CONNECTION_AGE_MS + 1)).toBe(true);
+    expect(isExpired(undefined)).toBe(true);
   });
 });
 

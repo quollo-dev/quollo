@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Comment, Issue, Label, Project, Relation } from "../src/shared/model";
+import type { Actor, Comment, Issue, Label, Project, Relation, Role } from "../src/shared/model";
 import * as schema from "../src/worker/db/schema";
+import { WorkspaceService } from "../src/worker/service/workspace-service";
 import { actor, errorOf, workspace } from "./helpers";
 
 const admin = actor("admin", "u-admin");
@@ -283,5 +284,71 @@ describe("relations", () => {
     expect(
       await errorOf(() => stub.run(admin, { op: "removeRelation", input: { fromId: a.id, toId: b.id, type: "blocks" } })),
     ).toMatch(/does not exist/);
+  });
+});
+
+describe("role table", () => {
+  /**
+   * The minimum role for every WorkspaceService method; `null` means no role check (reads and
+   * internals). Adding a method without listing it here fails the first test, so every new write
+   * gets a deliberate decision.
+   */
+  const MIN_ROLE: Record<string, Role | null> = {
+    snapshot: null,
+    changesSince: null,
+    version: null,
+    getIssue: null,
+    listProjects: null,
+    listIssues: null,
+    listMembers: null,
+    commentsFor: null,
+    listLabels: null,
+    relationsFor: null,
+    subIssues: null,
+    search: null,
+    ensureMember: null,
+    createProject: "admin",
+    createIssue: "user",
+    updateIssue: "user",
+    addComment: "user",
+    deleteIssue: "user",
+    deleteComment: "user",
+    deleteProject: "admin",
+    createLabel: "user",
+    updateLabel: "admin",
+    deleteLabel: "admin",
+    addRelation: "user",
+    removeRelation: "user",
+    // Private helpers (TypeScript `private` is still on the prototype at runtime).
+    deleteIssueRows: null,
+    setLabels: null,
+    requireLabels: null,
+    requireLabel: null,
+    findLabelByName: null,
+    tx: null,
+    log: null,
+    trimLog: null,
+    findIssue: null,
+    issueRows: null,
+    requireMember: null,
+    requireParent: null,
+  };
+
+  it("classifies every service method", () => {
+    const methods = Object.getOwnPropertyNames(WorkspaceService.prototype).filter((m) => m !== "constructor");
+    expect(methods.sort()).toEqual(Object.keys(MIN_ROLE).sort());
+  });
+
+  it("rejects every write from the role just below its minimum", async () => {
+    const { withService } = await workspace();
+    const below: Record<Role, Role | null> = { readonly: null, user: "readonly", admin: "user" };
+    for (const [method, min] of Object.entries(MIN_ROLE)) {
+      if (!min) continue;
+      const weaker = below[min]!;
+      const err = await errorOf(() =>
+        withService((svc) => (svc as unknown as Record<string, (a: Actor, raw: unknown) => unknown>)[method]!(actor(weaker, "u-weak"), {})),
+      );
+      expect(err, `${method} as ${weaker}`).toMatch(new RegExp(`needs the ${min} role`));
+    }
   });
 });

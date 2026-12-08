@@ -24,6 +24,27 @@ export const PRIORITY_LABEL: Record<Priority, string> = {
 export const ROLES = ["readonly", "user", "admin"] as const;
 export type Role = (typeof ROLES)[number];
 
+/**
+ * WebSocket close codes the workspace sends. AgentClient treats every 4000–4999 code as final and
+ * stops reconnecting, so only codes that mean "go away" live there.
+ */
+export const CLOSE_UNAUTHENTICATED = 4401;
+/** Membership was removed while connected: drop local data, don't reconnect. */
+export const CLOSE_REVOKED = 4403;
+/**
+ * Reconnect, which re-runs the session and membership checks (connection too old, or role
+ * changed). Outside 4000–4999 so the client does reconnect.
+ */
+export const CLOSE_REAUTHENTICATE = 3001;
+
+/**
+ * How long a socket keeps the role it connected with. The server refuses calls on older sockets;
+ * the client reconnects a little before this so that never shows.
+ */
+export const MAX_CONNECTION_AGE_MS = 60 * 60 * 1000;
+/** Error message for a call on a socket past its max age: nothing was done, safe to retry. */
+export const CONNECTION_EXPIRED = "Connection expired, reconnecting";
+
 export const RELATION_TYPES = ["blocks", "related", "duplicate"] as const;
 export type RelationType = (typeof RELATION_TYPES)[number];
 

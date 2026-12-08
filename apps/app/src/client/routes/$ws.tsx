@@ -5,7 +5,7 @@ import { CreateIssueDialog, type CreateDefaults } from "../components/create-iss
 import { NewProjectDialog } from "../components/new-project";
 import { Sidebar } from "../components/sidebar";
 import { useHotkey } from "../lib/hotkeys";
-import { WorkspaceContext, useWorkspaceSync } from "../sync/use-workspace";
+import { WorkspaceContext, useConnectionStatus, useWorkspaceSync } from "../sync/use-workspace";
 
 export const Route = createFileRoute("/$ws")({
   beforeLoad: ({ context, params }) => {
@@ -27,6 +27,7 @@ export const Route = createFileRoute("/$ws")({
 function WorkspaceLayout() {
   const { workspace, workspaces, user } = Route.useRouteContext();
   const sync = useWorkspaceSync(workspace.workspaceId, user.id);
+  const connection = useConnectionStatus(sync);
   const [create, setCreate] = useState<CreateDefaults | null>(null);
   const [palette, setPalette] = useState(false);
   const [newProject, setNewProject] = useState(false);
@@ -36,6 +37,18 @@ function WorkspaceLayout() {
   useHotkey("mod+k", () => setPalette((p) => !p));
   useHotkey("c", () => canWrite && setCreate({}), !modalOpen);
   useHotkey("/", () => setPalette(true), !modalOpen);
+
+  // Removed while connected: the sync has already dropped every row.
+  if (connection === "revoked") {
+    return (
+      <div className="flex h-full items-center justify-center text-[13px] text-muted">
+        You no longer have access to {workspace.name}.&nbsp;
+        <Link to="/" className="text-accent hover:underline">
+          Go home
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <WorkspaceContext
