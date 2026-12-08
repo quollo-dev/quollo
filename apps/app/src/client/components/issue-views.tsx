@@ -1,20 +1,24 @@
+import { useLiveQuery } from "@tanstack/react-db";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, GitBranch, Plus } from "lucide-react";
+import { ChevronRight, GitBranch, OctagonAlert, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   STATUS_LABEL,
   type Issue,
+  type Label,
   type Member,
   type Project,
   type Status,
 } from "../../shared/model";
 import { useHotkey } from "../lib/hotkeys";
-import { updateIssue } from "../lib/issue-actions";
+import { blockedIssueIds, updateIssue } from "../lib/issue-actions";
+import { type WorkspaceSync } from "../sync/workspace-sync";
 import { useWorkspace } from "../sync/use-workspace";
 import { PriorityIcon as PriorityIconInline, StatusIcon } from "./icons";
 import {
   AssigneeMenu,
   DueBadge,
+  LabelChips,
   PriorityMenu,
   ProjectBadge,
   StatusMenu,
@@ -24,6 +28,26 @@ import { Avatar, cx, timeAgo } from "./ui";
 
 /** Linear's group order: what's moving first, finished last. */
 export const GROUP_ORDER: Status[] = ["in_progress", "todo", "backlog", "done", "canceled"];
+
+/** Labels by id, and the ids of issues blocked by an open issue (blockers may be filtered out). */
+function useIssueDecorations(sync: WorkspaceSync) {
+  const { data: labels = [] } = useLiveQuery(() => sync.labels);
+  const { data: relations = [] } = useLiveQuery(() => sync.relations);
+  const { data: all = [] } = useLiveQuery(() => sync.issues);
+  const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
+  const blocked = useMemo(() => blockedIssueIds(relations, all), [relations, all]);
+  const labelsOf = (issue: Issue): Label[] =>
+    issue.labelIds.flatMap((id) => labelById.get(id) ?? []);
+  return { labelsOf, blocked };
+}
+
+export function BlockedIcon() {
+  return (
+    <span title="Blocked by an open issue" className="inline-flex text-red-400">
+      <OctagonAlert className="size-3.5" />
+    </span>
+  );
+}
 
 type ViewProps = {
   issues: Issue[];
@@ -35,6 +59,7 @@ type ViewProps = {
 
 export function IssueList({ issues, projects, members, showProject, defaultProjectId }: ViewProps) {
   const { sync, workspace, me, openCreate } = useWorkspace();
+  const { labelsOf, blocked } = useIssueDecorations(sync);
   const navigate = useNavigate();
   const canWrite = workspace.role !== "readonly";
   const [collapsed, setCollapsed] = useState<Set<Status>>(() => new Set(["canceled"]));
@@ -169,7 +194,12 @@ export function IssueList({ issues, projects, members, showProject, defaultProje
                     >
                       {issue.title}
                     </Link>
-                    <div className="relative z-[1] flex items-center gap-2">
+                    <div className="relative z-[1] flex min-w-0 items-center gap-2">
+                      {blocked.has(issue.id) && <BlockedIcon />}
+                      <LabelChips
+                        labels={labelsOf(issue)}
+                        className="hidden max-w-72 flex-nowrap overflow-hidden md:inline-flex"
+                      />
                       {childCount.get(issue.id) ? (
                         <span
                           className="inline-flex items-center gap-1 text-[11px] text-faint"
@@ -210,6 +240,7 @@ export function IssueBoard({
   defaultProjectId,
 }: ViewProps) {
   const { sync, workspace, openCreate } = useWorkspace();
+  const { labelsOf, blocked } = useIssueDecorations(sync);
   const canWrite = workspace.role !== "readonly";
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<Status | null>(null);
@@ -284,6 +315,7 @@ export function IssueBoard({
                   >
                     <div className="flex items-center gap-2 text-[12px] text-faint">
                       <span className="tabular-nums">{issue.key}</span>
+                      {blocked.has(issue.id) && <BlockedIcon />}
                       <span className="ml-auto">
                         <Avatar name={assignee?.name} size={18} />
                       </span>
@@ -295,6 +327,7 @@ export function IssueBoard({
                       <PriorityBadge issue={issue} />
                       {issue.dueDate && <DueBadge date={issue.dueDate} />}
                       {showProject && project && <ProjectBadge project={project} />}
+                      <LabelChips labels={labelsOf(issue)} />
                     </div>
                   </Link>
                 );

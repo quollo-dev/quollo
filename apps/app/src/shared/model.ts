@@ -55,7 +55,17 @@ export type Issue = {
   createdBy: string;
   createdAt: number;
   updatedAt: number;
+  /** Label ids, kept on the row so clients never join issue_labels. */
+  labelIds: string[];
 };
+
+export type Label = { id: string; name: string; color: string };
+
+/** `fromId` blocks / relates to / duplicates `toId`. The id is derived from the composite key. */
+export type Relation = { id: string; fromId: string; toId: string; type: RelationType };
+
+export const relationId = (fromId: string, type: RelationType, toId: string) =>
+  `${fromId}:${type}:${toId}`;
 
 export type Comment = {
   id: string;
@@ -65,8 +75,15 @@ export type Comment = {
   createdAt: number;
 };
 
-export type Entity = "project" | "issue" | "member" | "comment";
-export type EntityRow = { project: Project; issue: Issue; member: Member; comment: Comment };
+export type Entity = "project" | "issue" | "member" | "comment" | "label" | "relation";
+export type EntityRow = {
+  project: Project;
+  issue: Issue;
+  member: Member;
+  comment: Comment;
+  label: Label;
+  relation: Relation;
+};
 
 export type Change = {
   [E in Entity]: { version: number; entity: E; op: "upsert" | "delete"; row: EntityRow[E] };
@@ -78,6 +95,8 @@ export type Snapshot = {
   issues: Issue[];
   members: Member[];
   comments: Comment[];
+  labels: Label[];
+  relations: Relation[];
 };
 
 /** Broadcast frame. The `type` keeps it apart from the Agents SDK's own protocol frames. */
@@ -110,6 +129,7 @@ export const createIssueInput = z.object({
   assigneeId: z.string().nullable().default(null),
   parentId: z.string().nullable().default(null),
   dueDate: dueDateSchema.default(null),
+  labelIds: z.array(z.string().min(1)).max(50).default([]),
 });
 
 export const updateIssueInput = z.object({
@@ -121,6 +141,7 @@ export const updateIssueInput = z.object({
   assigneeId: z.string().nullable().optional(),
   parentId: z.string().nullable().optional(),
   dueDate: dueDateSchema.optional(),
+  labelIds: z.array(z.string().min(1)).max(50).optional(),
 });
 
 export const addCommentInput = z.object({
@@ -129,9 +150,54 @@ export const addCommentInput = z.object({
   body: z.string().trim().min(1).max(50_000),
 });
 
+export const idInput = z.object({ id: z.string().min(1) });
+
+/** Fixed label palette; new labels get a colour from a hash of their name. */
+export const LABEL_COLORS = [
+  "#eb5757",
+  "#f2994a",
+  "#f2c94c",
+  "#4cb782",
+  "#26b5ce",
+  "#5e6ad2",
+  "#9b51e0",
+  "#e255a1",
+  "#8a8f98",
+] as const;
+
+export function labelColor(name: string): string {
+  let h = 0;
+  for (const ch of name.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return LABEL_COLORS[Math.abs(h) % LABEL_COLORS.length]!;
+}
+
+const labelName = z.string().trim().min(1).max(50);
+const labelColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a #rrggbb colour");
+
+export const createLabelInput = z.object({
+  id: z.uuid().optional(),
+  name: labelName,
+  color: labelColorSchema.optional(),
+});
+
+export const updateLabelInput = z.object({
+  id: z.string().min(1),
+  name: labelName.optional(),
+  color: labelColorSchema.optional(),
+});
+
+export const relationInput = z.object({
+  fromId: z.string().min(1),
+  toId: z.string().min(1),
+  type: z.enum(RELATION_TYPES),
+});
+
 export type CreateProjectInput = z.input<typeof createProjectInput>;
 export type CreateIssueInput = z.input<typeof createIssueInput>;
 export type UpdateIssueInput = z.input<typeof updateIssueInput>;
 export type AddCommentInput = z.input<typeof addCommentInput>;
+export type CreateLabelInput = z.input<typeof createLabelInput>;
+export type UpdateLabelInput = z.input<typeof updateLabelInput>;
+export type RelationInput = z.input<typeof relationInput>;
 
 export const issueKey = (projectKey: string, number: number) => `${projectKey}-${number}`;

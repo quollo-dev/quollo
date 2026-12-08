@@ -1,18 +1,21 @@
-import { CalendarDays } from "lucide-react";
-import type { ReactNode } from "react";
+import { CalendarDays, Plus, Tag } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   PRIORITIES,
   PRIORITY_LABEL,
   STATUSES,
   STATUS_LABEL,
   type Issue,
+  type Label,
   type Member,
   type Priority,
   type Project,
   type Status,
 } from "../../shared/model";
 import { PriorityIcon, StatusIcon } from "./icons";
-import { Menu } from "./menu";
+import { Menu, MenuPanel } from "./menu";
+import { toast } from "./toast";
 import { Avatar, cx, formatDue } from "./ui";
 
 export function statusesFor(project: Project | undefined): Status[] {
@@ -258,3 +261,167 @@ export const byUpdated = (a: Issue, b: Issue) => b.updatedAt - a.updatedAt;
 /** Linear's default ordering inside a group: priority (urgent first, none last), then newest. */
 export const byPriority = (a: Issue, b: Issue) =>
   (a.priority || 9) - (b.priority || 9) || b.updatedAt - a.updatedAt;
+
+export function LabelDot({ color, size = 8 }: { color: string; size?: number }) {
+  return (
+    <span
+      className="inline-block shrink-0 rounded-full"
+      style={{ width: size, height: size, background: color }}
+    />
+  );
+}
+
+/** Coloured dot plus name, one pill per label. */
+export function LabelChips({ labels, className }: { labels: Label[]; className?: string }) {
+  if (labels.length === 0) return null;
+  return (
+    <span className={cx("inline-flex min-w-0 flex-wrap items-center gap-1", className)}>
+      {labels.map((l) => (
+        <span
+          key={l.id}
+          className="inline-flex h-5 max-w-32 items-center gap-1.5 rounded-full border border-line px-2 text-[11px] text-muted"
+        >
+          <LabelDot color={l.color} size={7} />
+          <span className="truncate">{l.name}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * Multi-select label picker. Typing a new name offers to create it (any user can);
+ * `onToggle` adds or removes one label, so concurrent picks never overwrite each other.
+ */
+export function LabelMenu(props: {
+  value: string[];
+  labels: Label[];
+  disabled?: boolean;
+  onToggle: (labelId: string) => void;
+  onCreate: (name: string) => Promise<Label>;
+  trigger?: "icon" | "chip";
+}) {
+  const selected = props.labels.filter((l) => props.value.includes(l.id));
+  return (
+    <Menu
+      multi
+      disabled={props.disabled}
+      placeholder="Add labels…"
+      values={props.value}
+      onSelect={props.onToggle}
+      createLabel="Create label"
+      onCreate={(name) => {
+        props
+          .onCreate(name)
+          .then((label) => {
+            if (!props.value.includes(label.id)) props.onToggle(label.id);
+          })
+          .catch((e: unknown) => toast((e as Error).message, "error"));
+      }}
+      items={props.labels.map((l) => ({
+        value: l.id,
+        label: l.name,
+        icon: <LabelDot color={l.color} />,
+      }))}
+      trigger={(open) =>
+        props.trigger === "chip" ? (
+          selected.length > 0 ? (
+            <button
+              type="button"
+              disabled={props.disabled}
+              onClick={open}
+              className="-mx-1 rounded-md p-1 text-left hover:bg-hover disabled:hover:bg-transparent"
+            >
+              <LabelChips labels={selected} />
+            </button>
+          ) : (
+            <Chip onClick={open} disabled={props.disabled}>
+              <Tag className="size-3.5 text-muted" />
+              Add label
+            </Chip>
+          )
+        ) : (
+          <IconButton title="Labels" onClick={open} disabled={props.disabled}>
+            <Tag className="size-3.5 text-faint" />
+          </IconButton>
+        )
+      }
+    />
+  );
+}
+
+/** How the current issue relates to another, phrased from its side. */
+export type RelationKind = "blocked_by" | "blocks" | "related" | "duplicate_of";
+export const RELATION_KIND_LABEL: Record<RelationKind, string> = {
+  blocked_by: "Blocked by",
+  blocks: "Blocks",
+  related: "Related to",
+  duplicate_of: "Duplicate of",
+};
+
+/** Two steps: pick the kind of relation, then the other issue. */
+export function RelationMenu(props: {
+  issue: Issue;
+  issues: Issue[];
+  disabled?: boolean;
+  onAdd: (kind: RelationKind, otherId: string) => void;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [step, setStep] = useState<
+    { rect: DOMRect; kind: null } | { rect: DOMRect; kind: RelationKind } | null
+  >(null);
+  const candidates = props.issues
+    .filter((i) => i.id !== props.issue.id && i.number !== 0)
+    .sort(byUpdated);
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        disabled={props.disabled}
+        onClick={() => {
+          if (anchor.current) setStep({ rect: anchor.current.getBoundingClientRect(), kind: null });
+        }}
+        className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-faint hover:bg-hover hover:text-fg"
+      >
+        <Plus className="size-3.5" /> Add
+      </button>
+      {step &&
+        createPortal(
+          step.kind === null ? (
+            <MenuPanel<RelationKind>
+              key="kind"
+              rect={step.rect}
+              align="end"
+              placeholder="Relation type…"
+              items={(Object.keys(RELATION_KIND_LABEL) as RelationKind[]).map((k) => ({
+                value: k,
+                label: RELATION_KIND_LABEL[k],
+              }))}
+              // Picking closes this panel first; open the issue step on the next tick.
+              onSelect={(kind) => {
+                const rect = step.rect;
+                setTimeout(() => setStep({ rect, kind }));
+              }}
+              onClose={() => setStep((s) => (s?.kind === null ? null : s))}
+            />
+          ) : (
+            <MenuPanel<string>
+              key="issue"
+              rect={step.rect}
+              align="end"
+              placeholder={`${RELATION_KIND_LABEL[step.kind]}…`}
+              items={candidates.map((i) => ({
+                value: i.id,
+                label: `${i.key} ${i.title}`,
+                icon: <StatusIcon status={i.status} />,
+              }))}
+              onSelect={(id) => props.onAdd(step.kind, id)}
+              onClose={() => setStep(null)}
+            />
+          ),
+          document.body,
+        )}
+    </>
+  );
+}

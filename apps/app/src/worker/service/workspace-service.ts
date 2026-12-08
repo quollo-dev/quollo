@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
 import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import {
   type Actor,
@@ -7,16 +7,25 @@ import {
   type Entity,
   type EntityRow,
   type Issue,
+  type Label,
   type Member,
   type Priority,
   type Project,
+  type Relation,
+  type RelationType,
   type Snapshot,
   type Status,
   addCommentInput,
   createIssueInput,
+  createLabelInput,
   createProjectInput,
+  idInput,
   issueKey,
+  labelColor,
+  relationId,
+  relationInput,
   updateIssueInput,
+  updateLabelInput,
 } from "../../shared/model";
 import * as s from "../db/schema";
 
@@ -54,6 +63,8 @@ export class WorkspaceService {
       issues: this.issueRows(),
       members: this.db.select().from(s.members).all(),
       comments: this.db.select().from(s.comments).orderBy(asc(s.comments.createdAt)).all(),
+      labels: this.listLabels(),
+      relations: this.db.select().from(s.issueRelations).all().map(toRelation),
     };
   }
 
@@ -110,6 +121,20 @@ export class WorkspaceService {
       .where(eq(s.comments.issueId, issueId))
       .orderBy(asc(s.comments.createdAt))
       .all();
+  }
+
+  listLabels(): Label[] {
+    return this.db.select().from(s.labels).orderBy(asc(s.labels.name)).all();
+  }
+
+  /** Relations touching an issue, in either direction. */
+  relationsFor(issueId: string): Relation[] {
+    return this.db
+      .select()
+      .from(s.issueRelations)
+      .where(or(eq(s.issueRelations.fromId, issueId), eq(s.issueRelations.toId, issueId)))
+      .all()
+      .map(toRelation);
   }
 
   subIssues(parentId: string): Issue[] {
@@ -186,6 +211,7 @@ export class WorkspaceService {
     checkStatus(project, status);
     if (input.assigneeId) this.requireMember(input.assigneeId);
     if (input.parentId) this.requireParent(input.parentId, null);
+    this.requireLabels(input.labelIds);
     if (input.id && this.db.select().from(s.issues).where(eq(s.issues.id, input.id)).get()) {
       throw new ServiceError("conflict", `Issue ${input.id} already exists`);
     }
@@ -198,10 +224,11 @@ export class WorkspaceService {
         .where(eq(s.projects.id, project.id))
         .run();
       const at = this.now();
+      const id = input.id ?? crypto.randomUUID();
       this.db
         .insert(s.issues)
         .values({
-          id: input.id ?? crypto.randomUUID(),
+          id,
           projectId: project.id,
           number,
           title: input.title,
@@ -216,6 +243,7 @@ export class WorkspaceService {
           updatedAt: at,
         })
         .run();
+      this.setLabels(id, input.labelIds);
       const issue = this.getIssue(issueKey(project.key, number));
       return { issue, changes: [this.log("issue", "upsert", issue)] };
     });
@@ -223,7 +251,7 @@ export class WorkspaceService {
 
   updateIssue(actor: Actor, raw: unknown): { issue: Issue; changes: Change[] } {
     requireRole(actor, "user");
-    const { id, ...patch } = parse(updateIssueInput, raw);
+    const { id, labelIds, ...patch } = parse(updateIssueInput, raw);
     const current = this.getIssue(id);
     const project = this.db
       .select()
@@ -233,8 +261,10 @@ export class WorkspaceService {
     if (patch.status) checkStatus(project, patch.status);
     if (patch.assigneeId) this.requireMember(patch.assigneeId);
     if (patch.parentId) this.requireParent(patch.parentId, current.id);
+    if (labelIds) this.requireLabels(labelIds);
 
     return this.tx(() => {
+      if (labelIds) this.setLabels(current.id, labelIds);
       this.db
         .update(s.issues)
         .set({ ...patch, updatedAt: this.now() })
@@ -262,7 +292,223 @@ export class WorkspaceService {
     });
   }
 
+  /** Hard delete. Comments, labels and relations go with it; sub-issues stay, without a parent. */
+  deleteIssue(actor: Actor, raw: unknown): { changes: Change[] } {
+    requireRole(actor, "user");
+    const { id } = parse(idInput, raw);
+    const issue = this.getIssue(id);
+    return this.tx(() => ({ changes: this.deleteIssueRows(issue.id) }));
+  }
+
+  deleteComment(actor: Actor, raw: unknown): { changes: Change[] } {
+    requireRole(actor, "user");
+    const { id } = parse(idInput, raw);
+    const comment = this.db.select().from(s.comments).where(eq(s.comments.id, id)).get();
+    if (!comment) throw new ServiceError("not_found", `Comment ${id} not found`);
+    if (comment.authorId !== actor.userId && actor.role !== "admin") {
+      throw new ServiceError("forbidden", "Only the author or an admin can delete a comment");
+    }
+    return this.tx(() => {
+      this.db.delete(s.comments).where(eq(s.comments.id, id)).run();
+      return { changes: [this.log("comment", "delete", comment)] };
+    });
+  }
+
+  /** Deletes a project together with every issue in it. */
+  deleteProject(actor: Actor, raw: unknown): { changes: Change[] } {
+    requireRole(actor, "admin");
+    const { id } = parse(idInput, raw);
+    const row = this.db.select().from(s.projects).where(eq(s.projects.id, id)).get();
+    if (!row) throw new ServiceError("not_found", `Project ${id} not found`);
+    return this.tx(() => {
+      const ids = this.db
+        .select({ id: s.issues.id })
+        .from(s.issues)
+        .where(eq(s.issues.projectId, id))
+        .all();
+      const changes = ids.flatMap((i) => this.deleteIssueRows(i.id));
+      this.db.delete(s.projects).where(eq(s.projects.id, id)).run();
+      changes.push(this.log("project", "delete", toProject(row)));
+      return { changes };
+    });
+  }
+
+  /** Idempotent by name (ignoring case): returns the existing label if there is one. */
+  createLabel(actor: Actor, raw: unknown): { label: Label; changes: Change[] } {
+    requireRole(actor, "user");
+    const input = parse(createLabelInput, raw);
+    const existing = this.findLabelByName(input.name);
+    if (existing) return { label: existing, changes: [] };
+    return this.tx(() => {
+      const label: Label = {
+        id: input.id ?? crypto.randomUUID(),
+        name: input.name,
+        color: input.color ?? labelColor(input.name),
+      };
+      this.db.insert(s.labels).values(label).run();
+      return { label, changes: [this.log("label", "upsert", label)] };
+    });
+  }
+
+  updateLabel(actor: Actor, raw: unknown): { label: Label; changes: Change[] } {
+    requireRole(actor, "admin");
+    const { id, ...patch } = parse(updateLabelInput, raw);
+    const current = this.requireLabel(id);
+    if (patch.name) {
+      const clash = this.findLabelByName(patch.name);
+      if (clash && clash.id !== id)
+        throw new ServiceError("conflict", `A label named ${clash.name} already exists`);
+    }
+    return this.tx(() => {
+      const label: Label = { ...current, ...patch };
+      this.db.update(s.labels).set(label).where(eq(s.labels.id, id)).run();
+      return { label, changes: [this.log("label", "upsert", label)] };
+    });
+  }
+
+  /** Removes the label from every issue, then deletes it. */
+  deleteLabel(actor: Actor, raw: unknown): { changes: Change[] } {
+    requireRole(actor, "admin");
+    const { id } = parse(idInput, raw);
+    const label = this.requireLabel(id);
+    return this.tx(() => {
+      const affected = this.issueRows(
+        inArray(
+          s.issues.id,
+          this.db
+            .select({ id: s.issueLabels.issueId })
+            .from(s.issueLabels)
+            .where(eq(s.issueLabels.labelId, id)),
+        ),
+      );
+      this.db.delete(s.issueLabels).where(eq(s.issueLabels.labelId, id)).run();
+      this.db.delete(s.labels).where(eq(s.labels.id, id)).run();
+      const changes = affected.map((i) =>
+        this.log("issue", "upsert", { ...i, labelIds: i.labelIds.filter((l) => l !== id) }),
+      );
+      changes.push(this.log("label", "delete", label));
+      return { changes };
+    });
+  }
+
+  addRelation(actor: Actor, raw: unknown): { relation: Relation; changes: Change[] } {
+    requireRole(actor, "user");
+    const input = parse(relationInput, raw);
+    const from = this.getIssue(input.fromId);
+    const to = this.getIssue(input.toId);
+    if (from.id === to.id) throw new ServiceError("invalid", "An issue cannot relate to itself");
+    const exists = (a: string, b: string) =>
+      this.db
+        .select()
+        .from(s.issueRelations)
+        .where(
+          and(
+            eq(s.issueRelations.fromId, a),
+            eq(s.issueRelations.toId, b),
+            eq(s.issueRelations.type, input.type),
+          ),
+        )
+        .get();
+    const symmetric = input.type === "related" || input.type === "duplicate";
+    if (exists(from.id, to.id) || (symmetric && exists(to.id, from.id))) {
+      throw new ServiceError("conflict", `${from.key} and ${to.key} are already related that way`);
+    }
+    return this.tx(() => {
+      this.db
+        .insert(s.issueRelations)
+        .values({ fromId: from.id, toId: to.id, type: input.type })
+        .run();
+      const relation = toRelation({ fromId: from.id, toId: to.id, type: input.type });
+      return { relation, changes: [this.log("relation", "upsert", relation)] };
+    });
+  }
+
+  removeRelation(actor: Actor, raw: unknown): { changes: Change[] } {
+    requireRole(actor, "user");
+    const input = parse(relationInput, raw);
+    const where = and(
+      eq(s.issueRelations.fromId, input.fromId),
+      eq(s.issueRelations.toId, input.toId),
+      eq(s.issueRelations.type, input.type),
+    );
+    const row = this.db.select().from(s.issueRelations).where(where).get();
+    if (!row) throw new ServiceError("not_found", "That relation does not exist");
+    return this.tx(() => {
+      this.db.delete(s.issueRelations).where(where).run();
+      return { changes: [this.log("relation", "delete", toRelation(row))] };
+    });
+  }
+
   // ---------- internals ----------
+
+  /** Deletes an issue and everything hanging off it. Call inside a transaction. */
+  private deleteIssueRows(id: string): Change[] {
+    const issue = this.getIssue(id);
+    const changes: Change[] = [];
+    const comments = this.commentsFor(id);
+    const relations = this.relationsFor(id);
+    const children = this.subIssues(id);
+    this.db.delete(s.comments).where(eq(s.comments.issueId, id)).run();
+    this.db.delete(s.issueLabels).where(eq(s.issueLabels.issueId, id)).run();
+    this.db
+      .delete(s.issueRelations)
+      .where(or(eq(s.issueRelations.fromId, id), eq(s.issueRelations.toId, id)))
+      .run();
+    const at = this.now();
+    if (children.length > 0) {
+      this.db
+        .update(s.issues)
+        .set({ parentId: null, updatedAt: at })
+        .where(eq(s.issues.parentId, id))
+        .run();
+    }
+    this.db.delete(s.issues).where(eq(s.issues.id, id)).run();
+    for (const c of comments) changes.push(this.log("comment", "delete", c));
+    for (const r of relations) changes.push(this.log("relation", "delete", r));
+    for (const child of children)
+      changes.push(this.log("issue", "upsert", { ...child, parentId: null, updatedAt: at }));
+    changes.push(this.log("issue", "delete", issue));
+    return changes;
+  }
+
+  private setLabels(issueId: string, labelIds: string[]) {
+    this.db.delete(s.issueLabels).where(eq(s.issueLabels.issueId, issueId)).run();
+    const unique = [...new Set(labelIds)];
+    if (unique.length > 0) {
+      this.db
+        .insert(s.issueLabels)
+        .values(unique.map((labelId) => ({ issueId, labelId })))
+        .run();
+    }
+  }
+
+  private requireLabels(labelIds: string[]) {
+    if (labelIds.length === 0) return;
+    const found = new Set(
+      this.db
+        .select({ id: s.labels.id })
+        .from(s.labels)
+        .where(inArray(s.labels.id, labelIds))
+        .all()
+        .map((r) => r.id),
+    );
+    const missing = labelIds.find((id) => !found.has(id));
+    if (missing) throw new ServiceError("invalid", `Label ${missing} not found`);
+  }
+
+  private requireLabel(id: string): Label {
+    const label = this.db.select().from(s.labels).where(eq(s.labels.id, id)).get();
+    if (!label) throw new ServiceError("not_found", `Label ${id} not found`);
+    return label;
+  }
+
+  private findLabelByName(name: string): Label | undefined {
+    return this.db
+      .select()
+      .from(s.labels)
+      .where(sql`lower(${s.labels.name}) = lower(${name.trim()})`)
+      .get();
+  }
 
   private tx<T extends { changes: Change[] } | Change[]>(fn: () => T): T {
     const result = this.db.transaction(() => fn());
@@ -297,15 +543,31 @@ export class WorkspaceService {
       .select({ issue: s.issues, projectKey: s.projects.key })
       .from(s.issues)
       .innerJoin(s.projects, eq(s.projects.id, s.issues.projectId));
-    return (where ? q.where(where) : q)
+    const rows = (where ? q.where(where) : q)
       .orderBy(asc(s.projects.key), asc(s.issues.number))
-      .all()
-      .map(({ issue, projectKey }) => ({
-        ...issue,
-        key: issueKey(projectKey, issue.number),
-        status: issue.status as Status,
-        priority: issue.priority as Priority,
-      }));
+      .all();
+    // One extra query for labels, grouped by issue, filtered by the same condition.
+    const labelsByIssue = new Map<string, string[]>();
+    if (rows.length > 0) {
+      const lq = this.db
+        .select({ issueId: s.issueLabels.issueId, labelId: s.issueLabels.labelId })
+        .from(s.issueLabels)
+        .innerJoin(s.labels, eq(s.labels.id, s.issueLabels.labelId))
+        .innerJoin(s.issues, eq(s.issues.id, s.issueLabels.issueId))
+        .innerJoin(s.projects, eq(s.projects.id, s.issues.projectId));
+      for (const l of (where ? lq.where(where) : lq).orderBy(asc(s.labels.name)).all()) {
+        const list = labelsByIssue.get(l.issueId);
+        if (list) list.push(l.labelId);
+        else labelsByIssue.set(l.issueId, [l.labelId]);
+      }
+    }
+    return rows.map(({ issue, projectKey }) => ({
+      ...issue,
+      key: issueKey(projectKey, issue.number),
+      status: issue.status as Status,
+      priority: issue.priority as Priority,
+      labelIds: labelsByIssue.get(issue.id) ?? [],
+    }));
   }
 
   private requireMember(userId: string) {
@@ -371,6 +633,11 @@ function toProject(row: typeof s.projects.$inferSelect): Project {
     backlogEnabled: row.backlogEnabled,
     createdAt: row.createdAt,
   };
+}
+
+function toRelation(row: typeof s.issueRelations.$inferSelect): Relation {
+  const type = row.type as RelationType;
+  return { id: relationId(row.fromId, type, row.toId), fromId: row.fromId, toId: row.toId, type };
 }
 
 /** Turn free text into a safe FTS5 prefix query: each word quoted, last word prefix-matched. */

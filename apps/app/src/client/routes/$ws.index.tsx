@@ -1,13 +1,22 @@
 import { useLiveQuery } from "@tanstack/react-db";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Columns3, LayoutList, ListFilter, Plus, Search, X } from "lucide-react";
+import { Columns3, Ellipsis, LayoutList, ListFilter, Plus, Search, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
-import { PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL } from "../../shared/model";
+import {
+  PRIORITIES,
+  PRIORITY_LABEL,
+  STATUSES,
+  STATUS_LABEL,
+  type Label,
+  type Project,
+} from "../../shared/model";
+import { ConfirmDialog } from "../components/confirm";
 import { PriorityIcon, StatusIcon } from "../components/icons";
 import { IssueBoard, IssueList } from "../components/issue-views";
-import { ProjectBadge } from "../components/issue-fields";
+import { LabelDot, ProjectBadge } from "../components/issue-fields";
 import { Menu } from "../components/menu";
+import { toast } from "../components/toast";
 import { Avatar, Button, Kbd, Spinner, cx } from "../components/ui";
 import { useWorkspace } from "../sync/use-workspace";
 
@@ -17,6 +26,7 @@ const searchSchema = z.object({
   priority: z.coerce.number().int().min(0).max(4).optional(),
   assignee: z.string().optional(),
   project: z.string().optional(),
+  label: z.string().optional(),
   q: z.string().optional(),
   done: z.boolean().optional(),
 });
@@ -37,9 +47,13 @@ function IssuesPage() {
   const { data: issues = [], isReady } = useLiveQuery(() => sync.issues);
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   const { data: members = [] } = useLiveQuery(() => sync.members);
+  const { data: labels = [] } = useLiveQuery(() => sync.labels);
 
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const project = projects.find((p) => p.key === search.project);
+  const label = search.label
+    ? labels.find((l) => l.name.toLowerCase() === search.label!.toLowerCase())
+    : undefined;
   const assigneeId = search.assignee === "me" ? me.id : search.assignee;
   const view = search.view ?? "list";
   const q = search.q?.toLowerCase().trim();
@@ -49,6 +63,8 @@ function IssuesPage() {
       (!project || i.projectId === project.id) &&
       (!search.status || i.status === search.status) &&
       (search.priority === undefined || i.priority === search.priority) &&
+      // An unknown label name matches nothing rather than everything.
+      (!search.label || (!!label && i.labelIds.includes(label.id))) &&
       (!assigneeId ||
         (assigneeId === "none" ? i.assigneeId === null : i.assigneeId === assigneeId)) &&
       (!q || i.title.toLowerCase().includes(q) || i.key.toLowerCase().startsWith(q)) &&
@@ -88,6 +104,15 @@ function IssuesPage() {
       ),
       clear: () => set({ priority: undefined }),
     },
+    search.label && {
+      key: "label",
+      label: (
+        <>
+          {label && <LabelDot color={label.color} />} {label?.name ?? search.label}
+        </>
+      ),
+      clear: () => set({ label: undefined }),
+    },
     search.assignee &&
       search.assignee !== "me" && {
         key: "assignee",
@@ -102,12 +127,19 @@ function IssuesPage() {
         {project && <ProjectBadge project={project} />}
         <h1 className="text-[14px] font-semibold">{title}</h1>
         <span className="text-[12px] text-faint">{isReady ? visible.length : ""}</span>
+        {project && workspace.role === "admin" && (
+          <ProjectActions
+            project={project}
+            onDeleted={() => set({ project: undefined })}
+            deleteProject={(id) => sync.deleteProject(id)}
+          />
+        )}
         <div className="ml-auto flex items-center gap-1.5">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
             <FilterInput value={search.q ?? ""} onChange={(q) => set({ q: q || undefined })} />
           </div>
-          <FilterMenu search={search} set={set} members={members} meId={me.id} />
+          <FilterMenu search={search} set={set} members={members} labels={labels} meId={me.id} />
           <div className="flex h-7 items-center rounded-md border border-line p-0.5">
             <ViewToggle
               active={view === "list"}
@@ -160,6 +192,7 @@ function IssuesPage() {
               set({
                 status: undefined,
                 priority: undefined,
+                label: undefined,
                 assignee: search.assignee === "me" ? "me" : undefined,
               })
             }
@@ -265,9 +298,10 @@ function FilterMenu(props: {
   search: Search;
   set: (p: Partial<Search>) => void;
   members: { id: string; name: string }[];
+  labels: Label[];
   meId: string;
 }) {
-  type V = `status:${string}` | `priority:${number}` | `assignee:${string}`;
+  type V = `status:${string}` | `priority:${number}` | `assignee:${string}` | `label:${string}`;
   return (
     <Menu<V>
       placeholder="Filter…"
@@ -277,6 +311,7 @@ function FilterMenu(props: {
         if (kind === "status") props.set({ status: value as Search["status"] });
         if (kind === "priority") props.set({ priority: Number(value) });
         if (kind === "assignee") props.set({ assignee: value });
+        if (kind === "label") props.set({ label: v.slice("label:".length) });
       }}
       items={[
         ...STATUSES.map((s) => ({
@@ -288,6 +323,11 @@ function FilterMenu(props: {
           value: `priority:${p}` as V,
           label: `Priority: ${PRIORITY_LABEL[p]}`,
           icon: <PriorityIcon priority={p} />,
+        })),
+        ...props.labels.map((l) => ({
+          value: `label:${l.name}` as V,
+          label: `Label: ${l.name}`,
+          icon: <LabelDot color={l.color} />,
         })),
         {
           value: "assignee:none" as V,
@@ -306,6 +346,54 @@ function FilterMenu(props: {
         </Button>
       )}
     />
+  );
+}
+
+/** The "⋯" menu in a project's header. Admin only. */
+function ProjectActions(props: {
+  project: Project;
+  deleteProject: (id: string) => Promise<unknown>;
+  onDeleted: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      <Menu<"delete">
+        placeholder="Project actions…"
+        onSelect={() => setConfirming(true)}
+        items={[
+          { value: "delete", label: "Delete project…", icon: <Trash2 className="size-3.5" /> },
+        ]}
+        trigger={(open) => (
+          <button
+            type="button"
+            title="Project actions"
+            onClick={open}
+            className="rounded p-1 text-faint hover:bg-hover hover:text-fg"
+          >
+            <Ellipsis className="size-4" />
+          </button>
+        )}
+      />
+      {confirming && (
+        <ConfirmDialog
+          title={`Delete project ${props.project.name}?`}
+          body="This permanently deletes the project and every issue in it, with their comments. It cannot be undone."
+          confirmLabel="Delete project"
+          typeToConfirm={props.project.key}
+          onConfirm={async () => {
+            try {
+              await props.deleteProject(props.project.id);
+              toast(`Deleted project ${props.project.key}`);
+              props.onDeleted();
+            } catch (e) {
+              toast((e as Error).message, "error");
+            }
+          }}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </>
   );
 }
 

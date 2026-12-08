@@ -10,8 +10,11 @@ import type {
   Entity,
   EntityRow,
   Issue,
+  Label,
   Member,
   Project,
+  Relation,
+  RelationInput,
   Snapshot,
   UpdateIssueInput,
 } from "../../shared/model";
@@ -19,7 +22,7 @@ import type {
 type SyncParams = Parameters<SyncConfig<any, string>["sync"]>[0];
 
 /**
- * One live connection to a workspace Durable Object, feeding four TanStack DB collections.
+ * One live connection to a workspace Durable Object, feeding six TanStack DB collections.
  *
  * - On open: load a snapshot (or catch up from the change log after a reconnect).
  * - On broadcast: apply changes in version order; a gap triggers a catch-up.
@@ -31,6 +34,8 @@ export class WorkspaceSync {
   readonly issues: Collection<Issue, string>;
   readonly members: Collection<Member, string>;
   readonly comments: Collection<Comment, string>;
+  readonly labels: Collection<Label, string>;
+  readonly relations: Collection<Relation, string>;
 
   private readonly client: AgentClient;
   private readonly sinks = new Map<Entity, SyncParams>();
@@ -58,6 +63,7 @@ export class WorkspaceSync {
             assigneeId,
             parentId,
             dueDate,
+            labelIds,
           } = m.modified;
           await this.mutate("createIssue", {
             id,
@@ -69,6 +75,7 @@ export class WorkspaceSync {
             assigneeId,
             parentId,
             dueDate,
+            labelIds,
           } satisfies CreateIssueInput);
         }
       },
@@ -77,12 +84,47 @@ export class WorkspaceSync {
           await this.mutate("updateIssue", { id: m.key, ...m.changes } as UpdateIssueInput);
         }
       },
+      onDelete: async ({ transaction }) => {
+        for (const m of transaction.mutations) await this.mutate("deleteIssue", { id: m.key });
+      },
     });
     this.comments = this.collection<"comment">("comment", {
       onInsert: async ({ transaction }) => {
         for (const m of transaction.mutations) {
           const { id, issueId, body } = m.modified;
           await this.mutate("addComment", { id, issueId, body } satisfies AddCommentInput);
+        }
+      },
+      onDelete: async ({ transaction }) => {
+        for (const m of transaction.mutations) await this.mutate("deleteComment", { id: m.key });
+      },
+    });
+    this.labels = this.collection<"label">("label", {
+      onInsert: async ({ transaction }) => {
+        for (const m of transaction.mutations) {
+          const { id, name, color } = m.modified;
+          await this.mutate("createLabel", { id, name, color });
+        }
+      },
+      onUpdate: async ({ transaction }) => {
+        for (const m of transaction.mutations)
+          await this.mutate("updateLabel", { id: m.key, ...m.changes });
+      },
+      onDelete: async ({ transaction }) => {
+        for (const m of transaction.mutations) await this.mutate("deleteLabel", { id: m.key });
+      },
+    });
+    this.relations = this.collection<"relation">("relation", {
+      onInsert: async ({ transaction }) => {
+        for (const m of transaction.mutations) {
+          const { fromId, toId, type } = m.modified;
+          await this.mutate("addRelation", { fromId, toId, type } satisfies RelationInput);
+        }
+      },
+      onDelete: async ({ transaction }) => {
+        for (const m of transaction.mutations) {
+          const { fromId, toId, type } = m.original;
+          await this.mutate("removeRelation", { fromId, toId, type } satisfies RelationInput);
         }
       },
     });
@@ -102,6 +144,17 @@ export class WorkspaceSync {
     return this.mutate("createProject", input);
   }
 
+  /** Not optimistic: the UI confirms first, and many rows go at once. */
+  deleteProject(id: string) {
+    return this.mutate("deleteProject", { id });
+  }
+
+  /** Creates (or finds, by name) a label and waits until it is in the collection. */
+  async createLabel(name: string): Promise<Label> {
+    const { label } = (await this.mutate("createLabel", { name })) as { label: Label };
+    return label;
+  }
+
   search(query: string): Promise<Issue[]> {
     return this.client.call("search", [query]) as Promise<Issue[]>;
   }
@@ -113,7 +166,15 @@ export class WorkspaceSync {
 
   close() {
     this.client.close();
-    for (const c of [this.projects, this.issues, this.members, this.comments]) void c.cleanup();
+    for (const c of [
+      this.projects,
+      this.issues,
+      this.members,
+      this.comments,
+      this.labels,
+      this.relations,
+    ])
+      void c.cleanup();
   }
 
   // ---------- sync ----------
@@ -122,7 +183,7 @@ export class WorkspaceSync {
     entity: E,
     handlers: Pick<
       Parameters<typeof createCollection<EntityRow[E], string>>[0],
-      "onInsert" | "onUpdate"
+      "onInsert" | "onUpdate" | "onDelete"
     >,
   ): Collection<EntityRow[E], string> {
     return createCollection<EntityRow[E], string>({
@@ -158,6 +219,8 @@ export class WorkspaceSync {
       issue: snap.issues,
       member: snap.members,
       comment: snap.comments,
+      label: snap.labels,
+      relation: snap.relations,
     };
     for (const [entity, sink] of this.sinks) {
       sink.begin({ snapshot: true });

@@ -7,7 +7,14 @@ import {
 import { getAgentByName } from "agents";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { PRIORITIES, STATUSES, type Issue, type Member } from "../shared/model";
+import {
+  PRIORITIES,
+  STATUSES,
+  type Issue,
+  type Label,
+  type Member,
+  type RelationType,
+} from "../shared/model";
 import { listMemberships, resolveActor } from "./directory";
 import type { WorkspaceOp } from "./workspace";
 
@@ -20,6 +27,15 @@ const assigneeArg = z
   .nullable()
   .optional()
   .describe('Assignee: "me", a member name, a user id, or null to unassign.');
+
+const relationArgs = {
+  workspace: workspaceArg,
+  issue: z.string().describe("Issue key (QUO-12) or id"),
+  type: z
+    .enum(["blocks", "blocked_by", "related", "duplicate_of"])
+    .describe("How `issue` relates to `other`"),
+  other: z.string().describe("The other issue's key or id"),
+};
 
 class ToolError extends Error {}
 
@@ -68,6 +84,31 @@ function createServer(env: Env, userId: string) {
     return match.id;
   }
 
+  async function resolveLabels(run: <T>(op: WorkspaceOp) => Promise<T>, names: string[]) {
+    const ids: string[] = [];
+    for (const name of names) {
+      const { label } = await run<{ label: Label }>({ op: "createLabel", input: { name } });
+      ids.push(label.id);
+    }
+    return ids;
+  }
+
+  /** Maps a relation phrased from `issue`'s side onto the stored direction. */
+  async function relationInput(
+    run: <T>(op: WorkspaceOp) => Promise<T>,
+    a: { issue: string; type: "blocks" | "blocked_by" | "related" | "duplicate_of"; other: string },
+  ) {
+    const [{ issue }, { issue: other }] = await Promise.all([
+      run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue }),
+      run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.other }),
+    ]);
+    const type: RelationType =
+      a.type === "duplicate_of" ? "duplicate" : a.type === "blocked_by" ? "blocks" : a.type;
+    return a.type === "blocked_by"
+      ? { fromId: other.id, toId: issue.id, type }
+      : { fromId: issue.id, toId: other.id, type };
+  }
+
   const tool = <S extends z.ZodObject>(
     name: string,
     description: string,
@@ -87,15 +128,16 @@ function createServer(env: Env, userId: string) {
 
   tool(
     "list_projects",
-    "List projects (key, name) and members of a workspace.",
+    "List projects (key, name), members and labels of a workspace.",
     z.object({ workspace: workspaceArg }),
     async (a) => {
       const { run } = await workspace(a.workspace);
-      const [projects, members] = await Promise.all([
+      const [projects, members, labels] = await Promise.all([
         run({ op: "listProjects" }),
         run({ op: "listMembers" }),
+        run({ op: "listLabels" }),
       ]);
-      return { projects, members };
+      return { projects, members, labels };
     },
   );
 
@@ -129,7 +171,7 @@ function createServer(env: Env, userId: string) {
 
   tool(
     "get_issue",
-    "Get one issue with its comments and sub-issues.",
+    "Get one issue with its labels, relations, comments and sub-issues.",
     z.object({ workspace: workspaceArg, issue: z.string().describe("Issue key (QUO-12) or id") }),
     async (a) => (await workspace(a.workspace)).run({ op: "getIssue", idOrKey: a.issue }),
   );
@@ -151,6 +193,10 @@ function createServer(env: Env, userId: string) {
       assignee: assigneeArg,
       parent: z.string().nullable().optional().describe("Parent issue key or id, or null to clear"),
       dueDate: z.iso.date().nullable().optional().describe("YYYY-MM-DD, or null to clear"),
+      labels: z
+        .array(z.string())
+        .optional()
+        .describe("Label names; replaces the issue's labels. Missing labels are created."),
     }),
     async (a) => {
       const { run, actor } = await workspace(a.workspace);
@@ -167,6 +213,7 @@ function createServer(env: Env, userId: string) {
         assigneeId,
         parentId,
         dueDate: a.dueDate,
+        labelIds: a.labels && (await resolveLabels(run, a.labels)),
       };
       if (a.issue) {
         const { issue } = await run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue });
@@ -196,6 +243,50 @@ function createServer(env: Env, userId: string) {
       const { run } = await workspace(a.workspace);
       const { issue } = await run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue });
       return run({ op: "addComment", input: { issueId: issue.id, body: a.body } });
+    },
+  );
+
+  tool(
+    "delete_issue",
+    "Permanently delete an issue with its comments, labels and relations. Sub-issues are kept and lose their parent.",
+    z.object({ workspace: workspaceArg, issue: z.string().describe("Issue key or id") }),
+    async (a) => {
+      const { run } = await workspace(a.workspace);
+      const { issue } = await run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue });
+      await run({ op: "deleteIssue", input: { id: issue.id } });
+      return { deleted: issue.key };
+    },
+  );
+
+  tool(
+    "add_relation",
+    "Relate two issues, e.g. QUO-1 blocks QUO-2.",
+    z.object(relationArgs),
+    async (a) => {
+      const { run } = await workspace(a.workspace);
+      await run({ op: "addRelation", input: await relationInput(run, a) });
+      return { ok: true, relation: `${a.issue} ${a.type} ${a.other}` };
+    },
+  );
+
+  tool(
+    "remove_relation",
+    "Remove a relation between two issues.",
+    z.object(relationArgs),
+    async (a) => {
+      const { run } = await workspace(a.workspace);
+      const input = await relationInput(run, a);
+      try {
+        await run({ op: "removeRelation", input });
+      } catch (e) {
+        // "related" is symmetric: it may be stored the other way round.
+        if (input.type !== "related") throw e;
+        await run({
+          op: "removeRelation",
+          input: { fromId: input.toId, toId: input.fromId, type: input.type },
+        });
+      }
+      return { ok: true };
     },
   );
 

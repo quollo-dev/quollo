@@ -1,23 +1,34 @@
-import { Check } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "./ui";
 
 export type MenuItem<V> = { value: V; label: string; icon?: ReactNode; hint?: string };
 
+type MenuOptions<V> = {
+  items: MenuItem<V>[];
+  value?: V;
+  /** Multi-select: picking toggles, the menu stays open, and every value in `values` is checked. */
+  multi?: boolean;
+  values?: V[];
+  onSelect: (value: V) => void;
+  /** Offers "<createLabel> '<query>'" when no item matches the query exactly. */
+  onCreate?: (query: string) => void;
+  createLabel?: string;
+  placeholder?: string;
+  align?: "start" | "end";
+};
+
 /**
  * A searchable popover menu (Linear's property pickers): type to filter, arrows to move, Enter to pick.
  * Renders in a portal so it is never clipped by scrolling rows.
  */
-export function Menu<V>(props: {
-  trigger: (open: () => void) => ReactNode;
-  items: MenuItem<V>[];
-  value?: V;
-  onSelect: (value: V) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  align?: "start" | "end";
-}) {
+export function Menu<V>(
+  props: MenuOptions<V> & {
+    trigger: (open: () => void) => ReactNode;
+    disabled?: boolean;
+  },
+) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const open = () => {
@@ -37,20 +48,22 @@ export function Menu<V>(props: {
   );
 }
 
-function MenuPanel<V>(props: {
-  rect: DOMRect;
-  items: MenuItem<V>[];
-  value?: V;
-  onSelect: (value: V) => void;
-  onClose: () => void;
-  placeholder?: string;
-  align?: "start" | "end";
-}) {
+export function MenuPanel<V>(
+  props: MenuOptions<V> & {
+    rect: DOMRect;
+    onClose: () => void;
+  },
+) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ top: props.rect.bottom + 4, left: props.rect.left });
-  const items = props.items.filter((i) => i.label.toLowerCase().includes(query.toLowerCase()));
+  const q = query.trim().toLowerCase();
+  const items = props.items.filter((i) => i.label.toLowerCase().includes(q));
+  const canCreate =
+    !!props.onCreate && q !== "" && !props.items.some((i) => i.label.toLowerCase() === q);
+  const count = items.length + (canCreate ? 1 : 0);
+  const isChecked = (v: V) => (props.multi ? !!props.values?.includes(v) : props.value === v);
 
   useLayoutEffect(() => {
     const el = panel.current;
@@ -75,10 +88,19 @@ function MenuPanel<V>(props: {
     };
   }, [props.onClose]);
 
-  const pick = (item: MenuItem<V> | undefined) => {
+  const create = () => {
+    props.onCreate?.(query.trim());
+    setQuery("");
+    setActive(0);
+    if (!props.multi) props.onClose();
+  };
+
+  const pick = (index: number) => {
+    if (canCreate && index === items.length) return create();
+    const item = items[index];
     if (!item) return;
     props.onSelect(item.value);
-    props.onClose();
+    if (!props.multi) props.onClose();
   };
 
   return (
@@ -100,13 +122,13 @@ function MenuPanel<V>(props: {
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
-            setActive((a) => Math.min(a + 1, items.length - 1));
+            setActive((a) => Math.min(a + 1, count - 1));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setActive((a) => Math.max(a - 1, 0));
           } else if (e.key === "Enter") {
             e.preventDefault();
-            pick(items[active]);
+            pick(active);
           } else if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
@@ -124,16 +146,34 @@ function MenuPanel<V>(props: {
                 i === active ? "bg-hover text-fg" : "text-muted",
               )}
               onMouseEnter={() => setActive(i)}
-              onClick={() => pick(item)}
+              onClick={() => pick(i)}
             >
               {item.icon}
               <span className="flex-1 truncate text-fg">{item.label}</span>
               {item.hint && <span className="text-xs text-faint">{item.hint}</span>}
-              {props.value === item.value && <Check className="size-3.5 text-muted" />}
+              {isChecked(item.value) && <Check className="size-3.5 text-muted" />}
             </button>
           </li>
         ))}
-        {items.length === 0 && <li className="px-2 py-2 text-xs text-faint">No matches</li>}
+        {canCreate && (
+          <li>
+            <button
+              type="button"
+              className={cx(
+                "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px]",
+                active === items.length ? "bg-hover text-fg" : "text-muted",
+              )}
+              onMouseEnter={() => setActive(items.length)}
+              onClick={create}
+            >
+              <Plus className="size-3.5" />
+              <span className="flex-1 truncate">
+                {props.createLabel ?? "Create"} “{query.trim()}”
+              </span>
+            </button>
+          </li>
+        )}
+        {count === 0 && <li className="px-2 py-2 text-xs text-faint">No matches</li>}
       </ul>
     </div>
   );

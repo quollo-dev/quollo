@@ -25,6 +25,12 @@ A minimal, free, open-source (AGPL) replacement for Linear/Jira. AI-first: agent
 - **Notifications** — in-app only (assigned, mentioned, comment on subscribed issue).
 - **MCP server** — OAuth, acts on behalf of a user, respects their role.
 
+### Decisions
+
+- **Deleting is a hard delete**, after a confirm. An issue takes its comments, labels and relations with it; its sub-issues stay and lose their parent. A comment can be deleted by its author or an admin.
+- **Deleting a project deletes all its issues.** Admins only, and only after typing the project key.
+- **Labels are workspace-wide and created inline** from the label picker by any user (the name is matched ignoring case, so no near-duplicates). Renaming and deleting labels is admin-only.
+
 ## Explicitly out
 
 Custom statuses · activity history / audit log · email notifications · estimates · custom fields · cycles/sprints · roadmaps · automations · time tracking · public REST API (v1).

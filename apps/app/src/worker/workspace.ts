@@ -19,7 +19,12 @@ export type WorkspaceOp =
   | { op: "createIssue"; input: unknown }
   | { op: "updateIssue"; input: unknown }
   | { op: "addComment"; input: unknown }
-  | { op: "createProject"; input: unknown };
+  | { op: "createProject"; input: unknown }
+  | { op: "deleteIssue"; input: unknown }
+  | { op: "listLabels" }
+  | { op: "createLabel"; input: unknown }
+  | { op: "addRelation"; input: unknown }
+  | { op: "removeRelation"; input: unknown };
 
 /**
  * One instance per workspace: owns its SQLite database and every live connection.
@@ -95,6 +100,51 @@ export class WorkspaceDO extends Agent<Env> {
     return { comment, version: this.publish(changes) };
   }
 
+  @callable()
+  deleteIssue(input: unknown) {
+    return { version: this.publish(this.#service.deleteIssue(this.connActor(), input).changes) };
+  }
+
+  @callable()
+  deleteComment(input: unknown) {
+    return { version: this.publish(this.#service.deleteComment(this.connActor(), input).changes) };
+  }
+
+  @callable()
+  deleteProject(input: unknown) {
+    return { version: this.publish(this.#service.deleteProject(this.connActor(), input).changes) };
+  }
+
+  @callable()
+  createLabel(input: unknown) {
+    const { label, changes } = this.#service.createLabel(this.connActor(), input);
+    return { label, version: this.publish(changes) };
+  }
+
+  @callable()
+  updateLabel(input: unknown) {
+    const { label, changes } = this.#service.updateLabel(this.connActor(), input);
+    return { label, version: this.publish(changes) };
+  }
+
+  @callable()
+  deleteLabel(input: unknown) {
+    return { version: this.publish(this.#service.deleteLabel(this.connActor(), input).changes) };
+  }
+
+  @callable()
+  addRelation(input: unknown) {
+    const { relation, changes } = this.#service.addRelation(this.connActor(), input);
+    return { relation, version: this.publish(changes) };
+  }
+
+  @callable()
+  removeRelation(input: unknown) {
+    return {
+      version: this.publish(this.#service.removeRelation(this.connActor(), input).changes),
+    };
+  }
+
   // ---------- Durable Object RPC (Worker / MCP), not reachable over WebSocket ----------
 
   async run(actor: Actor, req: WorkspaceOp): Promise<unknown> {
@@ -111,7 +161,30 @@ export class WorkspaceDO extends Agent<Env> {
         return svc.search(req.query, req.limit);
       case "getIssue": {
         const issue = svc.getIssue(req.idOrKey);
-        return { issue, comments: svc.commentsFor(issue.id), subIssues: svc.subIssues(issue.id) };
+        const labelById = new Map(svc.listLabels().map((l) => [l.id, l]));
+        const relations = svc.relationsFor(issue.id).map((r) => {
+          const outgoing = r.fromId === issue.id;
+          const other = svc.getIssue(outgoing ? r.toId : r.fromId);
+          // Phrase it from this issue's point of view.
+          const type =
+            r.type === "blocks"
+              ? outgoing
+                ? "blocks"
+                : "blocked_by"
+              : r.type === "duplicate"
+                ? outgoing
+                  ? "duplicate_of"
+                  : "duplicated_by"
+                : "related";
+          return { type, issue: { key: other.key, title: other.title, status: other.status } };
+        });
+        return {
+          issue,
+          labels: issue.labelIds.flatMap((id) => labelById.get(id) ?? []),
+          relations,
+          comments: svc.commentsFor(issue.id),
+          subIssues: svc.subIssues(issue.id),
+        };
       }
       case "createIssue":
         return this.publishResult(svc.createIssue(actor, req.input));
@@ -121,6 +194,16 @@ export class WorkspaceDO extends Agent<Env> {
         return this.publishResult(svc.addComment(actor, req.input));
       case "createProject":
         return this.publishResult(svc.createProject(actor, req.input));
+      case "deleteIssue":
+        return this.publishResult(svc.deleteIssue(actor, req.input));
+      case "listLabels":
+        return svc.listLabels();
+      case "createLabel":
+        return this.publishResult(svc.createLabel(actor, req.input));
+      case "addRelation":
+        return this.publishResult(svc.addRelation(actor, req.input));
+      case "removeRelation":
+        return this.publishResult(svc.removeRelation(actor, req.input));
     }
   }
 

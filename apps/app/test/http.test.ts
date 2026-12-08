@@ -118,4 +118,34 @@ describe("MCP", () => {
     const missing = await callTool("get_issue", { workspace: ws.slug, issue: "AI-99" });
     expect(missing.isError).toBe(true);
   });
+
+  it("saves labels by name, relates issues and deletes them", async () => {
+    const agentUser = await upsertUser(env.DIRECTORY, { provider: "dev", subject: "agent", name: "agent", avatarUrl: null });
+    const ws = await createWorkspace(env.DIRECTORY, agentUser.id, { slug: uniqueName("mcp"), name: "MCP" });
+    const { getAgentByName } = await import("agents");
+    const stub = await getAgentByName(env.Workspace, ws.workspaceId);
+    await stub.run(
+      { userId: agentUser.id, role: "admin", name: "agent", avatarUrl: null },
+      { op: "createProject", input: { key: "REL", name: "Rel" } },
+    );
+    const json = (r: { content: { text: string }[] }) => JSON.parse(r.content[0]!.text);
+
+    const a = await callTool("save_issue", { workspace: ws.slug, project: "REL", title: "Blocker", labels: ["Bug", "backend"] });
+    expect(a.isError).toBeFalsy();
+    await callTool("save_issue", { workspace: ws.slug, project: "REL", title: "Blocked", labels: ["bug"] });
+
+    const listed = json(await callTool("list_projects", { workspace: ws.slug }));
+    expect(listed.labels.map((l: { name: string }) => l.name)).toEqual(["Bug", "backend"]);
+
+    const rel = await callTool("add_relation", { workspace: ws.slug, issue: "REL-2", type: "blocked_by", other: "REL-1" });
+    expect(rel.isError).toBeFalsy();
+    const got = json(await callTool("get_issue", { workspace: ws.slug, issue: "REL-1" }));
+    expect(got.labels.map((l: { name: string }) => l.name).sort()).toEqual(["Bug", "backend"]);
+    expect(got.relations).toEqual([{ type: "blocks", issue: { key: "REL-2", title: "Blocked", status: "backlog" } }]);
+
+    const deleted = await callTool("delete_issue", { workspace: ws.slug, issue: "REL-1" });
+    expect(json(deleted)).toEqual({ deleted: "REL-1" });
+    expect((await callTool("get_issue", { workspace: ws.slug, issue: "REL-1" })).isError).toBe(true);
+    expect(json(await callTool("get_issue", { workspace: ws.slug, issue: "REL-2" })).relations).toEqual([]);
+  });
 });

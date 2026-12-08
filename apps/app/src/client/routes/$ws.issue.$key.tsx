@@ -1,22 +1,36 @@
 import { useLiveQuery } from "@tanstack/react-db";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Check, Copy, Plus } from "lucide-react";
+import { ArrowLeft, Check, Copy, Ellipsis, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import { STATUS_LABEL } from "../../shared/model";
+import { STATUS_LABEL, type Issue, type Relation } from "../../shared/model";
+import { ConfirmDialog } from "../components/confirm";
 import { StatusIcon } from "../components/icons";
+import { BlockedIcon } from "../components/issue-views";
 import {
   AssigneeMenu,
   DueDateChip,
+  LabelMenu,
   PriorityMenu,
   ProjectBadge,
+  RELATION_KIND_LABEL,
+  RelationMenu,
+  type RelationKind,
   StatusMenu,
   byPriority,
 } from "../components/issue-fields";
+import { Menu } from "../components/menu";
 import { Markdown } from "../components/markdown";
 import { reportFailure } from "../components/toast";
 import { Avatar, Button, Kbd, Spinner, Textarea, cx, timeAgo } from "../components/ui";
 import { useHotkey } from "../lib/hotkeys";
-import { updateIssue } from "../lib/issue-actions";
+import {
+  addRelation,
+  blockedIssueIds,
+  deleteIssue,
+  removeRelation,
+  toggleLabel,
+  updateIssue,
+} from "../lib/issue-actions";
 import { useWorkspace } from "../sync/use-workspace";
 
 export const Route = createFileRoute("/$ws/issue/$key")({ component: IssueDetail });
@@ -29,10 +43,16 @@ function IssueDetail() {
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   const { data: members = [] } = useLiveQuery(() => sync.members);
   const { data: comments = [] } = useLiveQuery(() => sync.comments);
+  const { data: labels = [] } = useLiveQuery(() => sync.labels);
+  const { data: relations = [] } = useLiveQuery(() => sync.relations);
   const issue = issues.find((i) => i.key === key);
   const canWrite = workspace.role !== "readonly";
+  const isAdmin = workspace.role === "admin";
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const back = () => navigate({ to: "/$ws", params: { ws: workspace.slug } });
-  useHotkey("escape", back);
+  useHotkey("escape", () => {
+    if (!confirmDelete) void back();
+  });
 
   if (!issue) {
     return (
@@ -51,6 +71,9 @@ function IssueDetail() {
   const parent = issues.find((i) => i.id === issue.parentId);
   const doneChildren = children.filter((c) => c.status === "done").length;
   const set = (patch: Parameters<typeof updateIssue>[2]) => updateIssue(sync, issue.id, patch);
+  const issueById = new Map(issues.map((i) => [i.id, i]));
+  const isBlocked = blockedIssueIds(relations, issues).has(issue.id);
+  const relationGroups = groupRelations(issue.id, relations, issueById);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -89,7 +112,46 @@ function IssueDetail() {
         )}
         <span className="font-medium">{issue.key}</span>
         <CopyKey value={issue.key} />
+        {canWrite && (
+          <span className="ml-auto">
+            <Menu<"delete">
+              align="end"
+              placeholder="Issue actions…"
+              onSelect={() => setConfirmDelete(true)}
+              items={[
+                { value: "delete", label: "Delete issue…", icon: <Trash2 className="size-3.5" /> },
+              ]}
+              trigger={(open) => (
+                <button
+                  type="button"
+                  title="Issue actions"
+                  onClick={open}
+                  className="rounded p-1 text-faint hover:bg-hover hover:text-fg"
+                >
+                  <Ellipsis className="size-4" />
+                </button>
+              )}
+            />
+          </span>
+        )}
       </header>
+      {confirmDelete && (
+        <ConfirmDialog
+          title={`Delete ${issue.key}?`}
+          body={
+            <>
+              “{issue.title}” will be permanently deleted with its comments, labels and relations.
+              {children.length > 0 && " Its sub-issues are kept and lose their parent."}
+            </>
+          }
+          confirmLabel="Delete issue"
+          onConfirm={() => {
+            deleteIssue(sync, issue.id);
+            void back();
+          }}
+          onClose={() => setConfirmDelete(false)}
+        />
+      )}
 
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto">
@@ -149,6 +211,61 @@ function IssueDetail() {
               )}
             </section>
 
+            <section className="flex flex-col gap-1">
+              <div className="flex items-center gap-2 text-[12px] font-medium text-muted">
+                Relations
+                {isBlocked && <BlockedIcon />}
+                {canWrite && (
+                  <RelationMenu
+                    issue={issue}
+                    issues={issues}
+                    onAdd={(kind, otherId) => addRelation(sync, issue.id, kind, otherId)}
+                  />
+                )}
+              </div>
+              {relationGroups.map((g) => (
+                <div key={g.kind} className="mt-1 flex flex-col gap-1">
+                  <span className="text-[11px] text-faint">{RELATION_KIND_LABEL[g.kind]}</span>
+                  <div className="overflow-hidden rounded-lg border border-line">
+                    {g.items.map(({ relation, other }) => (
+                      <div
+                        key={relation.id}
+                        className="group flex h-9 items-center gap-2.5 border-b border-line/60 px-3 text-[13px] last:border-b-0 hover:bg-hover"
+                      >
+                        <StatusIcon status={other.status} />
+                        <Link
+                          to="/$ws/issue/$key"
+                          params={{ ws: workspace.slug, key: other.key }}
+                          className="flex min-w-0 flex-1 items-center gap-2.5"
+                        >
+                          <span className="w-14 shrink-0 text-[12px] text-faint">{other.key}</span>
+                          <span
+                            className={cx(
+                              "truncate",
+                              (other.status === "done" || other.status === "canceled") &&
+                                "text-muted line-through",
+                            )}
+                          >
+                            {other.title}
+                          </span>
+                        </Link>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            title="Remove relation"
+                            onClick={() => removeRelation(sync, relation)}
+                            className="rounded p-0.5 text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </section>
+
             <section className="flex flex-col gap-4 border-t border-line pt-6">
               <h3 className="text-[12px] font-medium text-muted">Activity</h3>
               <div className="flex items-center gap-2 text-[12px] text-faint">
@@ -159,13 +276,23 @@ function IssueDetail() {
                 </span>
               </div>
               {thread.map((c) => (
-                <div key={c.id} className="rounded-lg border border-line bg-raised p-3">
+                <div key={c.id} className="group rounded-lg border border-line bg-raised p-3">
                   <div className="mb-1.5 flex items-center gap-2 text-[12px]">
                     <Avatar name={memberName(c.authorId)} size={18} />
                     <span className="font-medium">{memberName(c.authorId) ?? "Someone"}</span>
                     <span className="text-faint" title={new Date(c.createdAt).toLocaleString()}>
                       {timeAgo(c.createdAt)}
                     </span>
+                    {canWrite && (c.authorId === me.id || isAdmin) && (
+                      <button
+                        type="button"
+                        title="Delete comment"
+                        onClick={() => reportFailure(sync.comments.delete(c.id))}
+                        className="ml-auto rounded p-1 text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-red-400 focus:opacity-100"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )}
                   </div>
                   <Markdown>{c.body}</Markdown>
                 </div>
@@ -217,6 +344,16 @@ function IssueDetail() {
               onChange={(assigneeId) => set({ assigneeId })}
             />
           </Prop>
+          <Prop label="Labels">
+            <LabelMenu
+              trigger="chip"
+              value={issue.labelIds}
+              labels={labels}
+              disabled={!canWrite}
+              onToggle={(labelId) => toggleLabel(sync, issue.id, labelId)}
+              onCreate={(name) => sync.createLabel(name)}
+            />
+          </Prop>
           <Prop label="Due date">
             <DueDateChip
               value={issue.dueDate}
@@ -236,6 +373,34 @@ function IssueDetail() {
       </div>
     </div>
   );
+}
+
+const RELATION_ORDER: RelationKind[] = ["blocked_by", "blocks", "related", "duplicate_of"];
+
+/** Relations touching `issueId`, phrased from its side and grouped in display order. */
+function groupRelations(issueId: string, relations: Relation[], issueById: Map<string, Issue>) {
+  const groups = new Map<RelationKind, { relation: Relation; other: Issue }[]>();
+  for (const r of relations) {
+    if (r.fromId !== issueId && r.toId !== issueId) continue;
+    const outgoing = r.fromId === issueId;
+    const other = issueById.get(outgoing ? r.toId : r.fromId);
+    if (!other) continue;
+    const kind: RelationKind =
+      r.type === "blocks"
+        ? outgoing
+          ? "blocks"
+          : "blocked_by"
+        : r.type === "duplicate"
+          ? "duplicate_of"
+          : "related";
+    // Incoming "duplicate" means the other issue duplicates this one; show it under Related.
+    const k: RelationKind = r.type === "duplicate" && !outgoing ? "related" : kind;
+    groups.set(k, [...(groups.get(k) ?? []), { relation: r, other }]);
+  }
+  return RELATION_ORDER.flatMap((kind) => {
+    const items = groups.get(kind);
+    return items ? [{ kind, items }] : [];
+  });
 }
 
 function Prop({ label, children }: { label: string; children: React.ReactNode }) {
