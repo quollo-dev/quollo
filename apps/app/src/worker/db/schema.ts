@@ -28,7 +28,9 @@ export const projects = sqliteTable("projects", {
 export const issues = sqliteTable(
   "issues",
   {
-    id: text("id").primaryKey(),
+    // Stable integer rowid for issues_fts: VACUUM may renumber an implicit rowid. Internal only.
+    seq: integer("seq").primaryKey(),
+    id: text("id").notNull().unique(),
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id),
@@ -47,14 +49,21 @@ export const issues = sqliteTable(
   (t) => [
     uniqueIndex("issues_project_number").on(t.projectId, t.number),
     index("issues_parent").on(t.parentId),
+    index("issues_updated").on(t.updatedAt, t.id),
+    index("issues_assignee").on(t.assigneeId, t.updatedAt, t.id),
   ],
 );
 
-export const labels = sqliteTable("labels", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull().unique(),
-  color: text("color").notNull(),
-});
+export const labels = sqliteTable(
+  "labels",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    color: text("color").notNull(),
+  },
+  // Case-insensitive: "Bug" and "bug" are one label, and lookups by name use this index.
+  (t) => [uniqueIndex("labels_name").on(sql`lower(${t.name})`)],
+);
 
 export const issueLabels = sqliteTable(
   "issue_labels",
@@ -62,7 +71,10 @@ export const issueLabels = sqliteTable(
     issueId: text("issue_id").notNull(),
     labelId: text("label_id").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.issueId, t.labelId] })],
+  (t) => [
+    primaryKey({ columns: [t.issueId, t.labelId] }),
+    index("issue_labels_label").on(t.labelId),
+  ],
 );
 
 export const issueRelations = sqliteTable(
@@ -87,7 +99,7 @@ export const comments = sqliteTable(
     body: text("body").notNull(),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("comments_issue").on(t.issueId)],
+  (t) => [index("comments_issue").on(t.issueId, t.createdAt)],
 );
 
 export const notifications = sqliteTable(

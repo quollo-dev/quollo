@@ -23,7 +23,12 @@ export async function workspace() {
     runInDurableObject(stub, (_i: WorkspaceDO, state) =>
       fn(new WorkspaceService(drizzle(state.storage, { schema }), opts)),
     );
-  return { stub, withService };
+  /** Raw SQL against the workspace's storage, e.g. EXPLAIN QUERY PLAN. */
+  const rawSql = (query: string, ...bindings: unknown[]) =>
+    runInDurableObject(stub, (_i: WorkspaceDO, state) =>
+      state.storage.sql.exec(query, ...bindings).toArray(),
+    );
+  return { stub, withService, rawSql };
 }
 
 /**

@@ -113,6 +113,22 @@ describe("search", () => {
     expect(hits.map((i) => i.title)).toEqual(["Login page"]);
   });
 
+  it("matches a 1-letter last word only whole, and 2+ letters as a prefix", async () => {
+    const { stub, project } = await withProject();
+    await stub.run(admin, {
+      op: "createIssue",
+      input: { projectId: project.id, title: "Safari glitch" },
+    });
+    expect(await stub.run(admin, { op: "search", query: "s" })).toEqual([]);
+    expect(
+      ((await stub.run(admin, { op: "search", query: "sa" })) as Issue[]).map((i) => i.title),
+    ).toEqual(["Safari glitch"]);
+    // Mid-typing "safari g": the 1-letter word waits for a second letter instead of emptying results.
+    expect(
+      ((await stub.run(admin, { op: "search", query: "safari g" })) as Issue[]).map((i) => i.title),
+    ).toEqual(["Safari glitch"]);
+  });
+
   it("keeps the index in sync on update", async () => {
     const { stub, project } = await withProject();
     const { issue } = (await stub.run(admin, {
@@ -201,6 +217,18 @@ describe("change log", () => {
     ]);
     expect(changes?.[1]!.version).toBeGreaterThan(changes![0]!.version);
     expect(await withService((svc) => svc.changesSince(svc.version()))).toEqual([]);
+  });
+
+  it("never exposes the internal seq column", async () => {
+    const { stub, project, withService } = await withProject();
+    const since = await withService((svc) => svc.version());
+    const issue = await newIssue(stub, project, "Private key");
+    const changes = await withService((svc) => svc.changesSince(since));
+    const snap = await withService((svc) => svc.snapshot());
+    for (const row of [issue, snap.issues[0], changes?.[0]?.row]) {
+      expect(row).toBeDefined();
+      expect(row).not.toHaveProperty("seq");
+    }
   });
 
   it("snapshot carries the current version", async () => {
@@ -357,6 +385,22 @@ describe("labels", () => {
     expect(b.id).toBe(a.id);
     expect(a.color).toMatch(/^#[0-9a-f]{6}$/i);
     expect(await stub.run(admin, { op: "listLabels" })).toHaveLength(1);
+  });
+
+  it("rejects renaming a label to another's name in a different case", async () => {
+    const { stub, withService } = await withProject();
+    const bug = await newLabel(stub, "Bug");
+    await newLabel(stub, "feature");
+    expect(
+      await errorOf(() =>
+        withService((svc) => svc.updateLabel(admin, { id: bug.id, name: "FEATURE" })),
+      ),
+    ).toMatch(/already exists/);
+    // A label may change its own case.
+    const { label } = await withService((svc) =>
+      svc.updateLabel(admin, { id: bug.id, name: "BUG" }),
+    );
+    expect(label.name).toBe("BUG");
   });
 
   it("sets and clears an issue's labels, and rejects unknown ones", async () => {
@@ -524,5 +568,42 @@ describe("role table", () => {
       );
       expect(err, `${method} as ${weaker}`).toMatch(new RegExp(`needs the ${min} role`));
     }
+  });
+});
+
+describe("query plans", () => {
+  // Durable Object SQLite bills rows scanned: these hot queries must read only index entries.
+  // Each mirrors a query in workspace-service.ts; keep them in step.
+  const hot: Record<string, string> = {
+    commentsPage:
+      "SELECT * FROM comments WHERE issue_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20",
+    commentCount: "SELECT count(*) FROM comments WHERE issue_id = ?",
+    deleteLabel: "SELECT issue_id FROM issue_labels WHERE label_id = ?",
+    findIssues:
+      "SELECT issues.id FROM issues ORDER BY issues.updated_at DESC, issues.id DESC LIMIT 50",
+    findIssuesByAssignee:
+      "SELECT issues.id FROM issues WHERE issues.assignee_id = ? ORDER BY issues.updated_at DESC, issues.id DESC LIMIT 50",
+    labelByName: "SELECT * FROM labels WHERE lower(name) = lower(?)",
+    issueById: "SELECT * FROM issues WHERE id = ?",
+    subIssueCount: "SELECT count(*) FROM issues WHERE parent_id = ?",
+    subIssueDepth: `WITH RECURSIVE sub(id, depth) AS (
+        SELECT ?, 1
+        UNION ALL
+        SELECT issues.id, sub.depth + 1 FROM issues JOIN sub ON issues.parent_id = sub.id
+        WHERE sub.depth <= 5
+      ) SELECT max(depth) AS h FROM sub`,
+  };
+
+  it.each(Object.entries(hot))("%s uses an index and needs no sort", async (_name, query) => {
+    const { rawSql } = await workspace();
+    const params = Array.from({ length: query.split("?").length - 1 }, () => "x");
+    const plan = (await rawSql(`EXPLAIN QUERY PLAN ${query}`, ...params))
+      .map((r) => r.detail as string)
+      .join("\n");
+    // A SCAN of a table (not of an index or the CTE) reads every row.
+    expect(plan).not.toMatch(
+      /SCAN (issues|issue_labels|labels|comments)(?! USING (COVERING )?INDEX)/,
+    );
+    expect(plan).not.toMatch(/TEMP B-TREE/);
   });
 });

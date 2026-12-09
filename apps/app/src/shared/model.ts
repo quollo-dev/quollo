@@ -157,39 +157,42 @@ export const LIMIT_HELP =
 
 export const dueDateSchema = z.iso.date().nullable();
 
+/** An id or an issue key (QUO-12). Bounded: ids are UUIDs, keys are at most 20 characters. */
+const ref = z.string().min(1).max(64);
+
 export const createIssueInput = z.object({
   /** Optional client-generated id, so optimistic rows keep their identity. */
   id: z.uuid().optional(),
-  projectId: z.string().min(1),
+  projectId: ref,
   title: z.string().trim().min(1).max(MAX_TITLE),
   description: z.string().max(MAX_DESCRIPTION).default(""),
   status: z.enum(STATUSES).optional(),
   priority: z.union(PRIORITIES.map((p) => z.literal(p))).default(0),
-  assigneeId: z.string().nullable().default(null),
-  parentId: z.string().nullable().default(null),
+  assigneeId: ref.nullable().default(null),
+  parentId: ref.nullable().default(null),
   dueDate: dueDateSchema.default(null),
-  labelIds: z.array(z.string().min(1)).max(MAX_LABELS_PER_ISSUE).default([]),
+  labelIds: z.array(ref).max(MAX_LABELS_PER_ISSUE).default([]),
 });
 
 export const updateIssueInput = z.object({
-  id: z.string().min(1),
+  id: ref,
   title: z.string().trim().min(1).max(MAX_TITLE).optional(),
   description: z.string().max(MAX_DESCRIPTION).optional(),
   status: z.enum(STATUSES).optional(),
   priority: z.union(PRIORITIES.map((p) => z.literal(p))).optional(),
-  assigneeId: z.string().nullable().optional(),
-  parentId: z.string().nullable().optional(),
+  assigneeId: ref.nullable().optional(),
+  parentId: ref.nullable().optional(),
   dueDate: dueDateSchema.optional(),
-  labelIds: z.array(z.string().min(1)).max(MAX_LABELS_PER_ISSUE).optional(),
+  labelIds: z.array(ref).max(MAX_LABELS_PER_ISSUE).optional(),
 });
 
 export const addCommentInput = z.object({
   id: z.uuid().optional(),
-  issueId: z.string().min(1),
+  issueId: ref,
   body: z.string().trim().min(1).max(MAX_COMMENT),
 });
 
-export const idInput = z.object({ id: z.string().min(1) });
+export const idInput = z.object({ id: ref });
 
 /** Fixed label palette; new labels get a colour from a hash of their name. */
 export const LABEL_COLORS = [
@@ -220,14 +223,14 @@ export const createLabelInput = z.object({
 });
 
 export const updateLabelInput = z.object({
-  id: z.string().min(1),
+  id: ref,
   name: labelName.optional(),
   color: labelColorSchema.optional(),
 });
 
 export const relationInput = z.object({
-  fromId: z.string().min(1),
-  toId: z.string().min(1),
+  fromId: ref,
+  toId: ref,
   type: z.enum(RELATION_TYPES),
 });
 

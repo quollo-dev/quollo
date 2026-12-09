@@ -1,4 +1,17 @@
-import { type SQL, and, asc, count, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
+import {
+  type SQL,
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import {
@@ -49,6 +62,11 @@ export const CHANGE_LOG_KEEP = 5_000;
 /** Search input past these is ignored. */
 export const MAX_QUERY_LENGTH = 200;
 const MAX_QUERY_WORDS = 16;
+/** Shortest last word searched as a prefix: matches the FTS `prefix='2 3'` index. */
+const MIN_PREFIX = 2;
+
+/** Issue columns without `seq`, the internal FTS key that never leaves the database. */
+const { seq: _seq, ...issueColumns } = getTableColumns(s.issues);
 
 /**
  * How much one workspace may hold. Hard caps: a write that would pass one is refused, and deleting
@@ -186,7 +204,11 @@ export class WorkspaceService {
   }
 
   listLabels(): Label[] {
-    return this.db.select().from(s.labels).orderBy(asc(s.labels.name)).all();
+    return this.db
+      .select()
+      .from(s.labels)
+      .orderBy(asc(sql`lower(${s.labels.name})`))
+      .all();
   }
 
   /** Relations touching an issue, in either direction. */
@@ -209,7 +231,7 @@ export class WorkspaceService {
     if (!match) return [];
     const ids = this.db
       .all<{ id: string }>(
-        sql`SELECT issues.id AS id FROM issues_fts JOIN issues ON issues.rowid = issues_fts.rowid
+        sql`SELECT issues.id AS id FROM issues_fts JOIN issues ON issues.seq = issues_fts.rowid
             WHERE issues_fts MATCH ${match} ORDER BY bm25(issues_fts) LIMIT ${limit}`,
       )
       .map((r) => r.id);
@@ -226,11 +248,11 @@ export class WorkspaceService {
   findIssues(filter: IssueFilter): { issues: Issue[]; total: number } {
     const where: SQL[] = [];
     let from = sql`issues`;
-    let order = sql`issues.updated_at DESC, issues.id`;
+    let order = sql`issues.updated_at DESC, issues.id DESC`;
     if (filter.query !== undefined) {
       const match = toFtsQuery(filter.query);
       if (!match) return { issues: [], total: 0 };
-      from = sql`issues_fts JOIN issues ON issues.rowid = issues_fts.rowid`;
+      from = sql`issues_fts JOIN issues ON issues.seq = issues_fts.rowid`;
       where.push(sql`issues_fts MATCH ${match}`);
       order = sql`bm25(issues_fts), issues.id`;
     }
@@ -735,6 +757,8 @@ export class WorkspaceService {
   }
 
   private findIssue(idOrKey: string): Issue | undefined {
+    // Ids are UUIDs and keys are short; anything longer can't match, so don't scan it.
+    if (idOrKey.length > 64) return undefined;
     const m = /^([A-Z][A-Z0-9]{1,9})-(\d+)$/.exec(idOrKey.trim().toUpperCase());
     const where = m
       ? and(eq(s.projects.key, m[1]!), eq(s.issues.number, Number(m[2])))
@@ -744,7 +768,7 @@ export class WorkspaceService {
 
   private issueRows(where?: ReturnType<typeof eq>): Issue[] {
     const q = this.db
-      .select({ issue: s.issues, projectKey: s.projects.key })
+      .select({ issue: issueColumns, projectKey: s.projects.key })
       .from(s.issues)
       .innerJoin(s.projects, eq(s.projects.id, s.issues.projectId));
     const rows = (where ? q.where(where) : q)
@@ -759,7 +783,9 @@ export class WorkspaceService {
         .innerJoin(s.labels, eq(s.labels.id, s.issueLabels.labelId))
         .innerJoin(s.issues, eq(s.issues.id, s.issueLabels.issueId))
         .innerJoin(s.projects, eq(s.projects.id, s.issues.projectId));
-      for (const l of (where ? lq.where(where) : lq).orderBy(asc(s.labels.name)).all()) {
+      for (const l of (where ? lq.where(where) : lq)
+        .orderBy(asc(sql`lower(${s.labels.name})`))
+        .all()) {
         const list = labelsByIssue.get(l.issueId);
         if (list) list.push(l.labelId);
         else labelsByIssue.set(l.issueId, [l.labelId]);
@@ -912,5 +938,11 @@ function toFtsQuery(input: string): string {
     0,
     MAX_QUERY_WORDS,
   );
-  return words.map((w, i) => `"${w}"${i === words.length - 1 ? "*" : ""}`).join(" ");
+  // The last word is still being typed, so it matches as a prefix. A 1-letter prefix would walk
+  // most of the index: after other words it waits for a second letter; alone it matches whole.
+  const last = words.at(-1);
+  if (last && last.length < MIN_PREFIX && words.length > 1) words.pop();
+  return words
+    .map((w, i) => `"${w}"${i === words.length - 1 && w.length >= MIN_PREFIX ? "*" : ""}`)
+    .join(" ");
 }

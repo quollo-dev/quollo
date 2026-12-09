@@ -768,7 +768,7 @@ describe("MCP", () => {
 
     const listed = await call("list_projects", { workspace });
     expect(listed.projects).toEqual([{ key: "REL", name: "REL" }]);
-    expect(listed.labels.map((l: { name: string }) => l.name)).toEqual(["Bug", "backend"]);
+    expect(listed.labels.map((l: { name: string }) => l.name)).toEqual(["backend", "Bug"]);
 
     await call("add_relation", { workspace, issue: "REL-2", type: "blocked_by", other: "REL-1" });
     const got = await call("get_issue", { workspace, issue: "REL-1" });

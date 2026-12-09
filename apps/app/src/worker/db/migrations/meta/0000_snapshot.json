@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8110a935-68f7-42c1-9487-47a37108aac5",
+  "id": "946ec413-9e9b-4ed9-bc5e-9ba884124ed3",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "change_log": {
@@ -99,7 +99,7 @@
       "indexes": {
         "comments_issue": {
           "name": "comments_issue",
-          "columns": ["issue_id"],
+          "columns": ["issue_id", "created_at"],
           "isUnique": false
         }
       },
@@ -126,7 +126,13 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "issue_labels_label": {
+          "name": "issue_labels_label",
+          "columns": ["label_id"],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "issue_labels_issue_id_label_id_pk": {
@@ -182,10 +188,17 @@
     "issues": {
       "name": "issues",
       "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -277,6 +290,11 @@
         }
       },
       "indexes": {
+        "issues_id_unique": {
+          "name": "issues_id_unique",
+          "columns": ["id"],
+          "isUnique": true
+        },
         "issues_project_number": {
           "name": "issues_project_number",
           "columns": ["project_id", "number"],
@@ -285,6 +303,16 @@
         "issues_parent": {
           "name": "issues_parent",
           "columns": ["parent_id"],
+          "isUnique": false
+        },
+        "issues_updated": {
+          "name": "issues_updated",
+          "columns": ["updated_at", "id"],
+          "isUnique": false
+        },
+        "issues_assignee": {
+          "name": "issues_assignee",
+          "columns": ["assignee_id", "updated_at", "id"],
           "isUnique": false
         }
       },
@@ -338,9 +366,9 @@
         }
       },
       "indexes": {
-        "labels_name_unique": {
-          "name": "labels_name_unique",
-          "columns": ["name"],
+        "labels_name": {
+          "name": "labels_name",
+          "columns": ["lower(\"name\")"],
           "isUnique": true
         }
       },
@@ -514,6 +542,14 @@
     "columns": {}
   },
   "internal": {
-    "indexes": {}
+    "indexes": {
+      "labels_name": {
+        "columns": {
+          "lower(\"name\")": {
+            "isExpression": true
+          }
+        }
+      }
+    }
   }
 }

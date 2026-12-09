@@ -15,13 +15,14 @@ CREATE TABLE `comments` (
 	`created_at` integer NOT NULL
 );
 --> statement-breakpoint
-CREATE INDEX `comments_issue` ON `comments` (`issue_id`);--> statement-breakpoint
+CREATE INDEX `comments_issue` ON `comments` (`issue_id`,`created_at`);--> statement-breakpoint
 CREATE TABLE `issue_labels` (
 	`issue_id` text NOT NULL,
 	`label_id` text NOT NULL,
 	PRIMARY KEY(`issue_id`, `label_id`)
 );
 --> statement-breakpoint
+CREATE INDEX `issue_labels_label` ON `issue_labels` (`label_id`);--> statement-breakpoint
 CREATE TABLE `issue_relations` (
 	`from_id` text NOT NULL,
 	`to_id` text NOT NULL,
@@ -31,7 +32,8 @@ CREATE TABLE `issue_relations` (
 --> statement-breakpoint
 CREATE INDEX `issue_relations_to` ON `issue_relations` (`to_id`);--> statement-breakpoint
 CREATE TABLE `issues` (
-	`id` text PRIMARY KEY NOT NULL,
+	`seq` integer PRIMARY KEY NOT NULL,
+	`id` text NOT NULL,
 	`project_id` text NOT NULL,
 	`number` integer NOT NULL,
 	`title` text NOT NULL,
@@ -48,15 +50,18 @@ CREATE TABLE `issues` (
 	FOREIGN KEY (`assignee_id`) REFERENCES `members`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
+CREATE UNIQUE INDEX `issues_id_unique` ON `issues` (`id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `issues_project_number` ON `issues` (`project_id`,`number`);--> statement-breakpoint
 CREATE INDEX `issues_parent` ON `issues` (`parent_id`);--> statement-breakpoint
+CREATE INDEX `issues_updated` ON `issues` (`updated_at`,`id`);--> statement-breakpoint
+CREATE INDEX `issues_assignee` ON `issues` (`assignee_id`,`updated_at`,`id`);--> statement-breakpoint
 CREATE TABLE `labels` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
 	`color` text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `labels_name_unique` ON `labels` (`name`);--> statement-breakpoint
+CREATE UNIQUE INDEX `labels_name` ON `labels` (lower("name"));--> statement-breakpoint
 CREATE TABLE `members` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
