@@ -20,8 +20,9 @@ import { ProjectBadge } from "./issue-fields";
 import { Menu } from "./menu";
 import { Avatar, Kbd, chord, cx } from "./ui";
 
-export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
-  const { sync, workspace, workspaces, me, openCreate, openPalette } = useWorkspace();
+export function Sidebar() {
+  const { sync, workspace, workspaces, me, openCreate, openPalette, openNewProject } =
+    useWorkspace();
   const status = useConnectionStatus(sync);
   const theme = useTheme();
   const router = useRouter();
@@ -86,7 +87,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
           value={workspace.slug}
           onSelect={(slug) =>
             slug === "__new"
-              ? navigate({ to: "/" })
+              ? navigate({ to: "/", search: { pick: true } })
               : navigate({ to: "/$ws", params: { ws: slug } })
           }
           items={[
@@ -169,7 +170,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
               <button
                 type="button"
                 title="New project"
-                onClick={onNewProject}
+                onClick={openNewProject}
                 className="rounded p-0.5 hover:bg-hover hover:text-fg"
               >
                 <Plus className="size-3.5" />
@@ -187,7 +188,19 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
               count={openCount.get(p.id) || undefined}
             />
           ))}
-          {projects.length === 0 && <p className="px-2 text-xs text-faint">No projects yet</p>}
+          {projects.length === 0 &&
+            (workspace.role === "admin" ? (
+              <button
+                type="button"
+                onClick={openNewProject}
+                className="flex h-7 items-center gap-2 rounded-md border border-dashed border-line px-2 text-[13px] text-muted hover:bg-hover hover:text-fg [&_svg]:size-4"
+              >
+                <Plus />
+                New project
+              </button>
+            ) : (
+              <p className="px-2 text-xs text-faint">No projects yet</p>
+            ))}
         </div>
       </div>
 

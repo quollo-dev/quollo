@@ -45,7 +45,8 @@ function WorkspaceLayout() {
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-muted">
         You no longer have access to {workspace.name}.&nbsp;
-        <Link to="/" className="text-accent hover:underline">
+        {/* `pick`: the stored /api/me may still list this as the only workspace, and redirect back. */}
+        <Link to="/" search={{ pick: true }} className="text-accent hover:underline">
           Go home
         </Link>
       </div>
@@ -61,10 +62,11 @@ function WorkspaceLayout() {
         me: user,
         openCreate: (d) => canWrite && setCreate(d ?? {}),
         openPalette: () => setPalette(true),
+        openNewProject: () => workspace.role === "admin" && setNewProject(true),
       }}
     >
       <div className="flex h-full">
-        <Sidebar onNewProject={() => setNewProject(true)} />
+        <Sidebar />
         <main className="my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-canvas">
           <Outlet />
         </main>

@@ -2,6 +2,7 @@ import { getAgentByName, routeAgentRequest } from "agents";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { workspaceSlugSchema } from "../shared/model";
 import { ACTOR_HEADER, encodeActor } from "./actor";
 import {
   clearSessionCookie,
@@ -12,7 +13,6 @@ import {
 } from "./auth";
 import {
   bumpSessionVersion,
-  createWorkspace,
   getUser,
   WorkspaceQuotaError,
   listMemberships,
@@ -22,8 +22,9 @@ import {
 import { MAX_BODY_BYTES, clientIp, limited } from "./limits";
 import { enabledProviders, loginRoutes } from "./login";
 import { handleOAuth } from "./oauth";
+import { createWorkspaceWithProject, ensureFirstWorkspace, isSlugTaken } from "./onboarding";
 
-export { WorkspaceDO } from "./workspace";
+export { WorkspaceAgent } from "./workspace";
 
 type AppEnv = { Bindings: Env; Variables: { userId: string } };
 
@@ -86,6 +87,7 @@ api.post("/dev-login", async (c) => {
     name: body.data.name,
     avatarUrl: null,
   });
+  await ensureFirstWorkspace(c.env, user, body.data.name);
   c.header("Set-Cookie", await createSessionCookie(secret(c.env), user, isSecure(c.req.raw)));
   return c.json({ user: { id: user.id, name: user.name, avatarUrl: user.avatarUrl } });
 });
@@ -128,21 +130,31 @@ api.get("/me", async (c) => {
   });
 });
 
+/** Whether a workspace URL is free, for the create form to say so while typing. */
+api.get("/workspaces/available", async (c) => {
+  const slug = workspaceSlugSchema.safeParse(c.req.query("slug"));
+  if (!slug.success) return c.json({ error: slug.error.issues[0]?.message ?? "invalid" }, 400);
+  const taken = await c.env.DIRECTORY.prepare("SELECT 1 FROM workspaces WHERE slug = ?")
+    .bind(slug.data)
+    .first();
+  return c.json({ available: !taken });
+});
+
 api.post("/workspaces", async (c) => {
   const body = z
     .object({
       name: z.string().trim().min(1).max(80),
-      slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,38}$/, "lowercase letters, digits and dashes"),
+      slug: workspaceSlugSchema,
     })
     .safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "invalid" }, 400);
   const tooMany = await limited(c.env.CREATE_LIMITER, `user:${c.var.userId}`);
   if (tooMany) return tooMany;
   try {
-    return c.json(await createWorkspace(c.env.DIRECTORY, c.var.userId, body.data));
+    return c.json(await createWorkspaceWithProject(c.env, c.var.userId, body.data));
   } catch (e) {
     if (e instanceof WorkspaceQuotaError) return c.json({ error: e.message }, 403);
-    if (String(e).includes("UNIQUE")) return c.json({ error: "That slug is taken" }, 409);
+    if (isSlugTaken(e)) return c.json({ error: "That URL is taken" }, 409);
     throw e;
   }
 });

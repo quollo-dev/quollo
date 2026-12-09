@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { Actor, Comment, Issue, Label, Project, Relation, Role } from "../src/shared/model";
+import {
+  type Actor,
+  type Comment,
+  type Issue,
+  type Label,
+  type Project,
+  type Relation,
+  type Role,
+  deriveProjectKey,
+  slugify,
+  suggestSlug,
+  suggestProjectKey,
+  workspaceSlugSchema,
+} from "../src/shared/model";
 import * as schema from "../src/worker/db/schema";
 import { WorkspaceService } from "../src/worker/service/workspace-service";
 import { actor, errorOf, workspace } from "./helpers";
@@ -15,6 +28,43 @@ async function withProject(backlogEnabled = true) {
   })) as { project: Project };
   return { ...ws, project: project.project };
 }
+
+describe("project keys and slugs", () => {
+  it("takes a word's first letters or several words' initials", () => {
+    expect(deriveProjectKey("hod")).toBe("HOD");
+    expect(deriveProjectKey("quollo")).toBe("QUO");
+    expect(deriveProjectKey("My Team")).toBe("MT");
+    expect(deriveProjectKey("kiln-app")).toBe("KA");
+  });
+
+  it("skips leading digits and keeps accented letters", () => {
+    expect(deriveProjectKey("9 Lives Studio")).toBe("LS");
+    expect(deriveProjectKey("9lives")).toBe("LIV");
+    expect(deriveProjectKey("Équipe")).toBe("EQU");
+  });
+
+  it("suggests nothing when the name has no usable key, and the server falls back", () => {
+    for (const name of ["x", "42", "日本", ""]) {
+      expect(suggestProjectKey(name)).toBeNull();
+      expect(deriveProjectKey(name)).toBe("ISS");
+    }
+  });
+
+  it("slugifies names into valid workspace URLs", () => {
+    expect(slugify("Acme Corp")).toBe("acme-corp");
+    expect(slugify("Jane Doe")).toBe("jane-doe");
+    expect(slugify("Équipe Été")).toBe("equipe-ete");
+    expect(slugify("x")).toBe("workspace");
+    expect(slugify("日本")).toBe("workspace");
+    expect(slugify("MCP")).toBe("workspace");
+    expect(suggestSlug("日本")).toBeNull();
+    expect(workspaceSlugSchema.safeParse("authorize").success).toBe(false);
+    const long = slugify("a".repeat(60));
+    expect(long).toHaveLength(34);
+    for (const name of ["Acme Corp", "-x-", "a".repeat(60), "9 Lives"])
+      expect(workspaceSlugSchema.safeParse(`${slugify(name)}-x7k2`).success).toBe(true);
+  });
+});
 
 describe("issues", () => {
   it("numbers issues per project and derives keys", async () => {

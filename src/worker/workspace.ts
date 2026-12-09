@@ -58,7 +58,7 @@ export type WorkspaceOp =
  * One instance per workspace: owns its SQLite database and every live connection.
  * All writes flow through here, so ordering is total and broadcasts are trivially consistent.
  */
-export class WorkspaceDO extends Agent<Env> {
+export class WorkspaceAgent extends Agent<Env> {
   #svc: WorkspaceService | undefined;
   /** In memory: lost on hibernation, which only follows idleness, when every bucket is full. */
   #buckets = new Map<string, TokenBucket>();

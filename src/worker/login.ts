@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cookieName, cookieValue, createSessionCookie, isSecure, setCookie } from "./auth";
 import { upsertUser } from "./directory";
+import { ensureFirstWorkspace } from "./onboarding";
 import { publicOrigin } from "./oauth";
 
 /**
@@ -8,7 +9,8 @@ import { publicOrigin } from "./oauth";
  * who the user is; quollo keeps no provider tokens and mints its own session cookie.
  */
 
-type Profile = { subject: string; name: string; avatarUrl: string | null };
+/** `handle` seeds the URL of the workspace a first sign-in creates. */
+type Profile = { subject: string; name: string; handle: string; avatarUrl: string | null };
 
 type Provider = {
   authorizeUrl: string;
@@ -40,7 +42,12 @@ const PROVIDERS = {
         name: string | null;
         avatar_url: string | null;
       }>();
-      return { subject: String(u.id), name: u.name || u.login, avatarUrl: u.avatar_url };
+      return {
+        subject: String(u.id),
+        name: u.name || u.login,
+        handle: u.login,
+        avatarUrl: u.avatar_url,
+      };
     },
   },
   google: {
@@ -57,7 +64,8 @@ const PROVIDERS = {
       });
       if (!res.ok) throw new Error(`Google profile: ${res.status}`);
       const u = await res.json<{ sub: string; name?: string; picture?: string }>();
-      return { subject: u.sub, name: u.name || "Google user", avatarUrl: u.picture ?? null };
+      const name = u.name || "Google user";
+      return { subject: u.sub, name, handle: name, avatarUrl: u.picture ?? null };
     },
   },
 } satisfies Record<string, Provider>;
@@ -202,7 +210,9 @@ export function loginRoutes(secret: (env: Env) => string) {
     } catch {
       return c.text("Sign-in failed. Please try again.", 502);
     }
-    const user = await upsertUser(c.env.DIRECTORY, { provider: name, ...profile });
+    const { handle, ...fields } = profile;
+    const user = await upsertUser(c.env.DIRECTORY, { provider: name, ...fields });
+    await ensureFirstWorkspace(c.env, user, handle);
     c.header("Set-Cookie", await createSessionCookie(secret(c.env), user, secure), {
       append: true,
     });

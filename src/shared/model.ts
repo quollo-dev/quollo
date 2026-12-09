@@ -139,6 +139,55 @@ export const projectKeySchema = z
   .string()
   .regex(/^[A-Z][A-Z0-9]{1,9}$/, "2–10 chars, uppercase letters/digits, starting with a letter");
 
+/** Accents off ("Équipe" → "Equipe"), so derived keys and slugs keep those letters. */
+const stripAccents = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "");
+
+/**
+ * A key suggested by a project's name: initials of several words ("My Team" → MT), else the first
+ * three letters ("hod" → HOD). Leading digits are skipped ("9 Lives" → L…). Null when the name has
+ * too few usable letters to make a valid key.
+ */
+export function suggestProjectKey(name: string): string | null {
+  const key = stripAccents(name)
+    .replace(/[^a-zA-Z0-9 ]/g, " ")
+    .replace(/^[^a-zA-Z]+/, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w, _, all) => (all.length > 1 ? w[0] : w.slice(0, 3)))
+    .join("")
+    .toUpperCase()
+    .slice(0, 5);
+  return projectKeySchema.safeParse(key).success ? key : null;
+}
+
+/** `suggestProjectKey`, or ISS when the name gives none: for callers that can't ask the user. */
+export const deriveProjectKey = (name: string): string => suggestProjectKey(name) ?? "ISS";
+
+/** Top-level paths the Worker serves itself (wrangler.jsonc `run_worker_first`): never workspace URLs. */
+const RESERVED_SLUGS = new Set(["api", "auth", "mcp", "authorize", "oauth", "agents"]);
+
+/** A workspace's URL segment: /acme-corp. Unique across the whole instance. */
+export const workspaceSlugSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{1,38}$/, "lowercase letters, digits and dashes")
+  .refine((s) => !RESERVED_SLUGS.has(s), "That URL is reserved");
+
+/** Leaves room for a "-xxxx" suffix inside the 39-character slug limit. */
+const SLUG_BASE_MAX = 34;
+
+/** A slug from free text ("Acme Corp" → acme-corp); null when too little is left or it's reserved. */
+export function suggestSlug(text: string): string | null {
+  const slug = stripAccents(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, SLUG_BASE_MAX)
+    .replace(/^-+|-+$/g, "");
+  return slug.length >= 2 && !RESERVED_SLUGS.has(slug) ? slug : null;
+}
+
+/** `suggestSlug`, or "workspace": for callers that can't ask the user. */
+export const slugify = (text: string): string => suggestSlug(text) ?? "workspace";
+
 export const createProjectInput = z.object({
   key: projectKeySchema,
   name: z.string().trim().min(1).max(100),

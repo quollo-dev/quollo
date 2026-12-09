@@ -13,7 +13,7 @@ import {
   StatusMenu,
   statusesFor,
 } from "./issue-fields";
-import { Button, Kbd, MOD, cx } from "./ui";
+import { Button, Kbd, MOD, Spinner, cx } from "./ui";
 
 export type CreateDefaults = {
   projectId?: string;
@@ -29,8 +29,8 @@ export function CreateIssueDialog({
   defaults: CreateDefaults;
   onClose: () => void;
 }) {
-  const { sync, me } = useWorkspace();
-  const { data: projects = [] } = useLiveQuery(() => sync.projects);
+  const { sync, me, workspace, openNewProject } = useWorkspace();
+  const { data: projects = [], isReady } = useLiveQuery(() => sync.projects);
   const { data: members = [] } = useLiveQuery(() => sync.members);
 
   const [projectId, setProjectId] = useState(defaults.projectId ?? projects[0]?.id ?? "");
@@ -56,10 +56,36 @@ export function CreateIssueDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  if (!project && !isReady) {
+    return (
+      <Overlay onClose={onClose}>
+        <div className="flex h-24 items-center justify-center">
+          <Spinner />
+        </div>
+      </Overlay>
+    );
+  }
+
   if (!project) {
     return (
       <Overlay onClose={onClose}>
-        <div className="p-6 text-[13px] text-muted">Create a project first.</div>
+        <div className="flex flex-col items-start gap-3 p-6 text-[13px] text-muted">
+          <p>
+            Issues live in a project, which gives them IDs like QUO-1.{" "}
+            {workspace.role === "admin" ? "Create one first." : "Ask an admin to create one."}
+          </p>
+          {workspace.role === "admin" && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                onClose();
+                openNewProject();
+              }}
+            >
+              Create project
+            </Button>
+          )}
+        </div>
       </Overlay>
     );
   }

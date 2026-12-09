@@ -135,7 +135,7 @@ export function CommandPalette({
               <Item
                 icon={<Inbox />}
                 label="Switch workspace"
-                onSelect={() => go(() => void navigate({ to: "/" }))}
+                onSelect={() => go(() => void navigate({ to: "/", search: { pick: true } }))}
               />
             </Command.Group>
           )}

@@ -298,6 +298,24 @@ describe("workspace access", () => {
     for (const s of sockets) s.socket.close();
   });
 
+  it("starts a new workspace with a project named after it", async () => {
+    const owner = await devLogin(uniqueName("owner"));
+    const res = await SELF.fetch(`${ORIGIN}/api/workspaces`, {
+      method: "POST",
+      body: JSON.stringify({ name: "hod", slug: uniqueName("hod") }),
+      headers: { "content-type": "application/json", origin: ORIGIN, cookie: owner.cookie },
+    });
+    expect(res.status).toBe(200);
+    const ws = await res.json<{ workspaceId: string }>();
+    const { getAgentByName } = await import("agents");
+    const stub = await getAgentByName(env.Workspace, ws.workspaceId);
+    const projects = (await stub.run(
+      { userId: owner.userId, role: "admin", name: "owner", avatarUrl: null },
+      { op: "listProjects" },
+    )) as { key: string; name: string }[];
+    expect(projects.map((p) => [p.key, p.name])).toEqual([["HOD", "hod"]]);
+  });
+
   it("refuses oversized API bodies", async () => {
     const owner = await devLogin(uniqueName("owner"));
     const res = await SELF.fetch(`${ORIGIN}/api/workspaces`, {
@@ -518,7 +536,10 @@ describe("hardening", () => {
     const upgrade = { Upgrade: "websocket", cookie: owner.cookie };
 
     // `/sub/` tails would open nested facets: hidden databases outside the workspace's caps.
-    for (const tail of ["/sub/workspace-d-o/f1", "/sub/workspace-d-o/f1/sub/workspace-d-o/n1"])
+    for (const tail of [
+      "/sub/workspace-agent/f1",
+      "/sub/workspace-agent/f1/sub/workspace-agent/n1",
+    ])
       expect((await SELF.fetch(root + tail, { headers: upgrade })).status).toBe(404);
     // Only sockets reach a workspace.
     expect((await SELF.fetch(root, { headers: { cookie: owner.cookie } })).status).toBe(404);
@@ -529,7 +550,7 @@ describe("hardening", () => {
       true,
     );
     const routed = await openSocket(workspaceId, owner.cookie, {
-      "x-cf-agents-subagent-url": `${root}/sub/workspace-d-o/f1`,
+      "x-cf-agents-subagent-url": `${root}/sub/workspace-agent/f1`,
     });
     const snap = await rpc(routed, "snapshot");
     expect((snap.result as Snapshot).projects.map((p) => p.key)).toEqual(["REAL"]);
@@ -556,7 +577,7 @@ describe("hardening", () => {
     const { getAgentByName } = await import("agents");
     const stub = await getAgentByName(env.Workspace, uniqueName("ws"));
     const res = await stub.fetch(
-      new Request(`${ORIGIN}/agents/workspace/x/sub/workspace-d-o/f1`, {
+      new Request(`${ORIGIN}/agents/workspace/x/sub/workspace-agent/f1`, {
         headers: { Upgrade: "websocket" },
       }),
     );
@@ -718,6 +739,7 @@ describe("MCP", () => {
     expect([...byName.keys()].toSorted()).toEqual([
       "add_comment",
       "add_relation",
+      "create_project",
       "delete_issue",
       "get_issue",
       "list_comments",
@@ -783,6 +805,28 @@ describe("MCP", () => {
     expect(missing.isError).toBe(true);
     const noProject = await callTool("search_issues", { workspace, project: "NOPE" });
     expect(noProject.content[0]!.text).toMatch(/Projects: AI/);
+  });
+
+  it("creates projects, and files into the only one when none is named", async () => {
+    const ws = await createWorkspace(env.DIRECTORY, agent.userId, {
+      slug: uniqueName("mcp"),
+      name: "MCP",
+    });
+    const workspace = ws.slug;
+    const none = await callTool("save_issue", { workspace, title: "Orphan" });
+    expect(none.content[0]!.text).toMatch(/create_project/);
+
+    const created = await call("create_project", { workspace, name: "Hod" });
+    expect(created.project).toEqual({ key: "HOD", name: "Hod" });
+    const dup = await callTool("create_project", { workspace, name: "Other", key: "hod" });
+    expect(dup.isError).toBe(true);
+
+    const saved = await call("save_issue", { workspace, title: "No project named" });
+    expect(saved.issue.key).toBe("HOD-1");
+
+    await call("create_project", { workspace, name: "Second", key: "SEC" });
+    const ambiguous = await callTool("save_issue", { workspace, title: "Which?" });
+    expect(ambiguous.content[0]!.text).toMatch(/Projects: HOD, SEC/);
   });
 
   it("filters and pages search results", async () => {

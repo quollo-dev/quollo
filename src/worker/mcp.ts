@@ -9,6 +9,7 @@ import {
   MAX_TITLE,
   PRIORITIES,
   STATUSES,
+  deriveProjectKey,
   type Comment,
   type Issue,
   type Label,
@@ -51,7 +52,7 @@ const relationArgs = {
 
 class ToolError extends Error {}
 
-/** `WorkspaceDO.run`'s answer for an expected failure (forbidden, not found, invalid…). */
+/** `WorkspaceAgent.run`'s answer for an expected failure (forbidden, not found, invalid…). */
 const isServiceFailure = (v: unknown): v is { error: { message: string } } =>
   typeof v === "object" &&
   v !== null &&
@@ -91,6 +92,17 @@ async function requireProject(run: <T>(op: WorkspaceOp) => Promise<T>, key: stri
   return project;
 }
 
+/** The workspace's single project, for creates that name none. */
+async function onlyProject(run: <T>(op: WorkspaceOp) => Promise<T>) {
+  const projects = await run<Project[]>({ op: "listProjects" });
+  if (projects.length === 1) return projects[0]!;
+  throw new ToolError(
+    projects.length === 0
+      ? "No projects yet: create one with create_project"
+      : `Pass "project". Projects: ${projects.map((p) => p.key).join(", ")}`,
+  );
+}
+
 /** Name lookups for turning `issues` (and comments) into views. */
 async function viewsFor(run: <T>(op: WorkspaceOp) => Promise<T>, issues: Issue[]) {
   const parentIds = [...new Set(issues.flatMap((i) => (i.parentId ? [i.parentId] : [])))];
@@ -120,7 +132,7 @@ async function relationInput(
 
 /** Server-level guidance, sent once to the client (MCP `instructions`). */
 const INSTRUCTIONS = `quollo is an issue tracker. Issues have keys like QUO-12 (project key + number); every tool accepts keys, member names and label names, never needs ids.
-Pass "workspace" (a slug) unless you belong to exactly one workspace. Start with list_projects to see projects, members and labels.
+Pass "workspace" (a slug) unless you belong to exactly one workspace. Start with list_projects to see projects, members and labels; every issue belongs to a project (admins create them with create_project).
 Assignee "me" is you. Priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. Statuses: ${STATUSES.join(", ")}.`;
 
 /** Paging cursor: an offset, opaque to agents. */
@@ -245,6 +257,42 @@ function createServer(env: Env, userId: string) {
   );
 
   tool(
+    "create_project",
+    {
+      title: "Create project",
+      description:
+        "Create a project (admins only). Its key prefixes its issues' keys (QUO → QUO-1); " +
+        "omit `key` to derive one from the name.",
+      input: z.object({
+        workspace: workspaceArg,
+        name: z.string().trim().min(1).max(100),
+        key: z
+          .string()
+          .optional()
+          .describe("2–10 uppercase letters/digits, starting with a letter, e.g. QUO"),
+        backlog: z
+          .boolean()
+          .optional()
+          .describe("Whether new issues start in backlog (default) rather than todo"),
+      }),
+      output: z.object({ project: z.object({ key: z.string(), name: z.string() }) }),
+      annotations: ADD,
+    },
+    async (a) => {
+      const { run } = await workspace(a.workspace);
+      const { project } = await run<{ project: Project }>({
+        op: "createProject",
+        input: {
+          name: a.name,
+          key: a.key?.trim().toUpperCase() || deriveProjectKey(a.name),
+          backlogEnabled: a.backlog,
+        },
+      });
+      return { project: { key: project.key, name: project.name } };
+    },
+  );
+
+  tool(
     "search_issues",
     {
       title: "Search issues",
@@ -355,12 +403,15 @@ function createServer(env: Env, userId: string) {
     {
       title: "Create or update issue",
       description:
-        "Create an issue (omit `issue`, pass `project` and `title`) or update one (pass `issue`, " +
-        "and only the fields to change).",
+        "Create an issue (omit `issue`, pass `title`, and `project` unless the workspace has only " +
+        "one) or update one (pass `issue`, and only the fields to change).",
       input: z.object({
         workspace: workspaceArg,
         issue: z.string().optional().describe("Key of the issue to update; omit to create"),
-        project: z.string().optional().describe("Project key, required when creating"),
+        project: z
+          .string()
+          .optional()
+          .describe("Project key; needed when creating, unless the workspace has only one project"),
         title: z.string().trim().max(MAX_TITLE).optional(),
         description: z.string().max(MAX_DESCRIPTION).optional().describe("Markdown"),
         status: z.enum(STATUSES).optional(),
@@ -405,9 +456,8 @@ function createServer(env: Env, userId: string) {
           input: { id: issue.id, ...fields },
         }));
       } else {
-        if (!a.project || !a.title)
-          throw new ToolError("Creating an issue needs `project` and `title`");
-        const project = await requireProject(run, a.project);
+        if (!a.title) throw new ToolError("Creating an issue needs a `title`");
+        const project = a.project ? await requireProject(run, a.project) : await onlyProject(run);
         ({ issue: saved } = await run<{ issue: Issue }>({
           op: "createIssue",
           input: { projectId: project.id, ...fields },

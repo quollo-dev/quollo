@@ -76,6 +76,8 @@ export type WorkspaceContextValue = {
   /** Opens the create-issue dialog, optionally prefilled. */
   openCreate: (defaults?: CreateDefaults) => void;
   openPalette: () => void;
+  /** Opens the new-project dialog (admins only). */
+  openNewProject: () => void;
 };
 
 export const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

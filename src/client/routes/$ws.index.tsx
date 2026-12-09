@@ -63,7 +63,7 @@ export const Route = createFileRoute("/$ws/")({
 });
 
 function IssuesPage() {
-  const { sync, me, workspace, openCreate } = useWorkspace();
+  const { sync, me, workspace, openCreate, openNewProject } = useWorkspace();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const set = (patch: Partial<Search>) =>
@@ -279,6 +279,13 @@ function IssuesPage() {
                 ? "Create a project to start tracking issues. Projects give issues their IDs, like QUO-1."
                 : "No projects yet. Ask an admin to create one."
             }
+            action={
+              workspace.role === "admin" && (
+                <Button variant="primary" onClick={openNewProject}>
+                  Create project
+                </Button>
+              )
+            }
           />
         ) : visible.length === 0 ? (
           <EmptyState
@@ -442,11 +449,12 @@ function ProjectActions(props: {
   );
 }
 
-function EmptyState({ title, body }: { title: string; body: string }) {
+function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (
     <div className="flex h-full min-h-64 flex-col items-center justify-center gap-2 text-center">
       <div className="text-[14px] font-medium">{title}</div>
       <p className="max-w-sm text-[13px] text-muted">{body}</p>
+      {action && <div className="mt-2">{action}</div>}
       <div className="mt-2 flex gap-3 text-[12px] text-faint">
         <span className="flex items-center gap-1">
           <Kbd>C</Kbd> create

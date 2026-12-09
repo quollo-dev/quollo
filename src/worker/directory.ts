@@ -15,16 +15,20 @@ export async function getUser(db: D1Database, userId: string): Promise<DirUser |
 export async function upsertUser(
   db: D1Database,
   u: { provider: string; subject: string; name: string; avatarUrl: string | null },
-): Promise<DirUser & { sessionVersion: number }> {
+): Promise<DirUser & { sessionVersion: number; created: boolean }> {
+  const now = Date.now();
   const row = await db
     .prepare(
       `INSERT INTO users (id, provider, subject, name, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (provider, subject) DO UPDATE SET name = excluded.name, avatar_url = excluded.avatar_url
-       RETURNING id, name, avatar_url AS avatarUrl, session_version AS sessionVersion`,
+       RETURNING id, name, avatar_url AS avatarUrl, session_version AS sessionVersion,
+         created_at AS createdAt`,
     )
-    .bind(crypto.randomUUID(), u.provider, u.subject, u.name, u.avatarUrl, Date.now())
-    .first<DirUser & { sessionVersion: number }>();
-  return row!;
+    .bind(crypto.randomUUID(), u.provider, u.subject, u.name, u.avatarUrl, now)
+    .first<DirUser & { sessionVersion: number; createdAt: number }>();
+  const { createdAt, ...user } = row!;
+  // An update keeps the old created_at: only the insert that just ran carries `now`.
+  return { ...user, created: createdAt === now };
 }
 
 /** Ends every session `userId` has: their cookies carry the old version from now on. */

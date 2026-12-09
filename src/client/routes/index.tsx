@@ -1,14 +1,21 @@
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { ArrowRight, LogOut } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { z } from "zod";
+import { suggestSlug } from "../../shared/model";
 import { api } from "../api";
 import { WorkspaceMark } from "../components/sidebar";
-import { Button, Input } from "../components/ui";
+import { Button, Input, cx } from "../components/ui";
 
 export const Route = createFileRoute("/")({
   // `next`: where to go once signed in, e.g. back to an MCP client's /authorize request.
-  validateSearch: z.object({ next: z.string().optional() }),
+  // `pick`: stay on this page (switching or creating a workspace) instead of opening the only one.
+  validateSearch: z.object({ next: z.string().optional(), pick: z.boolean().optional() }),
+  beforeLoad: ({ context, search }) => {
+    const only = context.me?.workspaces.length === 1 ? context.me.workspaces[0] : undefined;
+    if (only && !search.next && !search.pick)
+      throw redirect({ to: "/$ws", params: { ws: only.slug } });
+  },
   component: Home,
 });
 
@@ -52,10 +59,9 @@ function Home() {
     }
   };
 
-  const slug = wsName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+  // Empty for a name with too few letters or digits to make a URL from.
+  const slug = suggestSlug(wsName) ?? "";
+  const available = useSlugAvailable(slug);
 
   useEffect(() => {
     // Server-handled pages (like /authorize) need a full navigation, not a router one.
@@ -128,7 +134,7 @@ function Home() {
       <div className="flex flex-col gap-1 text-center">
         <h1 className="text-[17px] font-semibold">Welcome back, {me.user.name}</h1>
         <p className="text-[13px] text-muted">
-          {me.workspaces.length ? "Pick a workspace to continue." : "Create your first workspace."}
+          {me.workspaces.length ? "Pick a workspace, or create another." : "Create a workspace."}
         </p>
       </div>
       {me.workspaces.length > 0 && (
@@ -170,11 +176,22 @@ function Home() {
             onChange={(e) => setWsName(e.target.value)}
             className="h-9"
           />
-          <Button type="submit" className="h-9" disabled={slug.length < 2 || busy}>
+          <Button type="submit" className="h-9" disabled={!slug || available === false || busy}>
             Create
           </Button>
         </div>
-        {slug && <p className="text-[11px] text-faint">URL: /{slug}</p>}
+        {wsName.trim() && !slug && (
+          <p className="text-[11px] text-red-400">
+            Use at least two letters or digits: the name gives the workspace its URL.
+          </p>
+        )}
+        {slug && (
+          <p className={cx("text-[11px]", available === false ? "text-red-400" : "text-faint")}>
+            {available === false
+              ? `/${slug} is taken: try another name`
+              : `URL: /${slug}${available ? " · available" : ""}`}
+          </p>
+        )}
       </form>
       {error && <p className="text-center text-[13px] text-red-400">{error}</p>}
       <button
@@ -186,6 +203,26 @@ function Home() {
       </button>
     </Shell>
   );
+}
+
+/** Whether `slug` is free, checked shortly after typing stops; undefined while unknown. */
+function useSlugAvailable(slug: string): boolean | undefined {
+  const [result, setResult] = useState<{ slug: string; available: boolean } | null>(null);
+  useEffect(() => {
+    if (!slug) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      api
+        .slugAvailable(slug)
+        .then((available) => !stale && setResult({ slug, available }))
+        .catch(() => {});
+    }, 300);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [slug]);
+  return result?.slug === slug ? result.available : undefined;
 }
 
 function Shell({ children }: { children: ReactNode }) {

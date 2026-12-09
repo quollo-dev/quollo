@@ -23,9 +23,13 @@
     ],
   },
   "durable_objects": {
-    "bindings": [{ "name": "Workspace", "class_name": "WorkspaceDO" }],
+    "bindings": [{ "name": "Workspace", "class_name": "WorkspaceAgent" }],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorkspaceDO"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["WorkspaceDO"] },
+    // Production was reset on 2026-12-10: deleting the old class wiped every workspace's data.
+    { "tag": "v2", "deleted_classes": ["WorkspaceDO"], "new_sqlite_classes": ["WorkspaceAgent"] },
+  ],
   "d1_databases": [
     {
       "binding": "DIRECTORY",

@@ -122,6 +122,10 @@ export const api = {
   /** Also forgets every locally cached workspace, so a shared computer keeps no data. */
   logout: () =>
     resetMe(request("/api/logout", { method: "POST" })).finally(() => void clearAllCaches()),
+  slugAvailable: (slug: string) =>
+    request<{ available: boolean }>(
+      `/api/workspaces/available?slug=${encodeURIComponent(slug)}`,
+    ).then((r) => r.available),
   createWorkspace: (name: string, slug: string) =>
     resetMe(
       request<Me["workspaces"][number]>("/api/workspaces", {

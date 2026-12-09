@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { suggestProjectKey } from "../../shared/model";
 import { useWorkspace } from "../sync/use-workspace";
 import { Overlay } from "./create-issue";
 import { Button, Input } from "./ui";
@@ -11,16 +12,8 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [backlog, setBacklog] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const derivedKey = keyTouched
-    ? key
-    : name
-        .replace(/[^a-zA-Z0-9 ]/g, "")
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((w, _, all) => (all.length > 1 ? w[0] : w.slice(0, 3)))
-        .join("")
-        .toUpperCase()
-        .slice(0, 5);
+  // Left empty when the name gives no key, for the user to type one rather than get a fallback.
+  const derivedKey = keyTouched ? key : (suggestProjectKey(name) ?? "");
 
   return (
     <Overlay onClose={onClose}>
