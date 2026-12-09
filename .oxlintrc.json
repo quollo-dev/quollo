@@ -38,7 +38,7 @@
   },
   "overrides": [
     {
-      "files": ["apps/app/test/**"],
+      "files": ["test/**"],
       "plugins": ["vitest"],
       "rules": {
         "typescript/await-thenable": "off",

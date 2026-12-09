@@ -23,8 +23,8 @@ Needs Node and pnpm.
 
 ```sh
 pnpm install
-cp apps/app/.dev.vars.example apps/app/.dev.vars
-(cd apps/app && npx wrangler d1 migrations apply quollo-directory --local)
+cp .dev.vars.example .dev.vars
+pnpm wrangler d1 migrations apply quollo-directory --local
 pnpm dev
 ```
 

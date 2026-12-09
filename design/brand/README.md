@@ -2,7 +2,7 @@
 
 The mark: a spotted-tailed quoll's head, mouth open in a snarl, in brush and
 ink: soot black (#22211D) and quoll-fur rust (#A8462C) on warm paper (#F5F3EF).
-The app's copies are in `apps/app/public/`: `mark-light.svg` (dark mode shows it on a paper tile),
+The app's copies are in `public/`: `mark-light.svg` (dark mode shows it on a paper tile),
 `favicon.svg`, `favicon-32.png` and `apple-touch-icon.png`.
 
 | File                        | Where it goes                                      |
@@ -22,7 +22,7 @@ The same way as Hod's mark:
 2. `source/trace.py` traced it to SVG with vtracer, ink and rust separately.
    Specks are filtered out, which also drops the whiskers. To trace again, run
    it from an empty folder, then copy `mark-light.svg` into
-   `apps/app/public/`:
+   `public/`:
 
    ```
    uv run --with vtracer --with pillow python /path/to/source/trace.py /path/to/source/chosen.png

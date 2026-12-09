@@ -211,18 +211,6 @@ settings:
 importers:
 
   .:
-    devDependencies:
-      oxfmt:
-        specifier: ^0.82.0
-        version: 0.82.0
-      oxlint:
-        specifier: ^1.97.0
-        version: 1.97.0(oxlint-tsgolint@7.0.2009)
-      oxlint-tsgolint:
-        specifier: ^7.0.2009
-        version: 7.0.2009
-
-  apps/app:
     dependencies:
       '@cloudflare/workers-oauth-provider':
         specifier: ^1.4.0
@@ -303,6 +291,15 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
+      oxfmt:
+        specifier: ^0.82.0
+        version: 0.82.0
+      oxlint:
+        specifier: ^1.97.0
+        version: 1.97.0(oxlint-tsgolint@7.0.2009)
+      oxlint-tsgolint:
+        specifier: ^7.0.2009
+        version: 7.0.2009
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
