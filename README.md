@@ -36,6 +36,8 @@ Open http://localhost:5173 and use dev login.
 
 Cloudflare Workers, one Durable Object (SQLite) per workspace, D1 for accounts, React SPA.
 
+Under 10k lines of code (tests aside).
+
 ## License
 
 [AGPL-3.0](LICENSE)
