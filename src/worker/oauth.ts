@@ -211,8 +211,8 @@ const STYLE = `
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f1011;
     color: #e6e6e8; font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
   main { width: min(380px, calc(100vw - 48px)); display: flex; flex-direction: column; gap: 16px; }
-  .mark { width: 40px; height: 40px; margin: 0 auto; border-radius: 12px; background: #5e6ad2;
-    color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 18px; }
+  .mark { width: 48px; height: 48px; margin: 0 auto; border-radius: 12px; background: #F5F3EF;
+    padding: 4px; box-sizing: border-box; }
   h1 { margin: 0; font-size: 17px; font-weight: 600; text-align: center; }
   p { margin: 0; color: #9a9ba1; font-size: 13px; }
   .box { border: 1px solid #26272b; background: #16171a; border-radius: 8px; padding: 12px;
@@ -230,7 +230,7 @@ function html(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)} · quollo</title><style>${STYLE}</style></head>
-<body><main><div class="mark">q</div>${body}</main></body></html>`;
+<body><main><img class="mark" src="/mark-light.svg" alt="quollo">${body}</main></body></html>`;
 }
 
 function page(title: string, message: string, status: number): Response {
