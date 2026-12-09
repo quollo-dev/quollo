@@ -192,9 +192,8 @@ function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-full items-center justify-center bg-panel p-6">
       <div className="flex w-full max-w-sm flex-col gap-5">
-        <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-accent text-lg font-bold text-white">
-          q
-        </div>
+        <img src="/mark-light.svg" alt="quollo" className="mx-auto size-20 dark:hidden" />
+        <img src="/mark-dark.svg" alt="quollo" className="mx-auto hidden size-20 dark:block" />
         {children}
       </div>
     </div>
