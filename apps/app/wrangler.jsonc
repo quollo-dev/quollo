@@ -4,6 +4,10 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Served only at PUBLIC_ORIGIN: other hosts would fail the same-origin and OAuth callback checks.
+  "routes": [{ "pattern": "quollo.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "not_found_handling": "single-page-application",
     "run_worker_first": [
