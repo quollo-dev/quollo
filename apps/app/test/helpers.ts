@@ -20,7 +20,9 @@ export const actor = (role: Actor["role"] = "admin", userId = "u-admin"): Actor 
 export async function workspace() {
   const stub = await getAgentByName(env.Workspace, uniqueName("ws"));
   const withService = <T>(fn: (svc: WorkspaceService) => T) =>
-    runInDurableObject(stub, (_i: WorkspaceDO, state) => fn(new WorkspaceService(drizzle(state.storage, { schema }))));
+    runInDurableObject(stub, (_i: WorkspaceDO, state) =>
+      fn(new WorkspaceService(drizzle(state.storage, { schema }))),
+    );
   return { stub, withService };
 }
 

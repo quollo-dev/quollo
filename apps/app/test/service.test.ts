@@ -19,10 +19,16 @@ async function withProject(backlogEnabled = true) {
 describe("issues", () => {
   it("numbers issues per project and derives keys", async () => {
     const { stub, project } = await withProject();
-    const a = (await stub.run(admin, { op: "createIssue", input: { projectId: project.id, title: "First" } })) as {
+    const a = (await stub.run(admin, {
+      op: "createIssue",
+      input: { projectId: project.id, title: "First" },
+    })) as {
       issue: Issue;
     };
-    const b = (await stub.run(admin, { op: "createIssue", input: { projectId: project.id, title: "Second" } })) as {
+    const b = (await stub.run(admin, {
+      op: "createIssue",
+      input: { projectId: project.id, title: "Second" },
+    })) as {
       issue: Issue;
     };
     expect([a.issue.key, b.issue.key]).toEqual(["QUO-1", "QUO-2"]);
@@ -36,31 +42,55 @@ describe("issues", () => {
       input: { projectId: project.id, title: "No backlog" },
     })) as { issue: Issue };
     expect(created.issue.status).toBe("todo");
-    expect(await errorOf(() => stub.run(admin, { op: "updateIssue", input: { id: created.issue.id, status: "backlog" } }))).toMatch(/Backlog is disabled/);
+    expect(
+      await errorOf(() =>
+        stub.run(admin, { op: "updateIssue", input: { id: created.issue.id, status: "backlog" } }),
+      ),
+    ).toMatch(/Backlog is disabled/);
   });
 
   it("blocks writes from read-only members", async () => {
     const { stub, project } = await withProject();
     const viewer = actor("readonly", "u-viewer");
-    expect(await errorOf(() => stub.run(viewer, { op: "createIssue", input: { projectId: project.id, title: "Nope" } }))).toMatch(/needs the user role/);
+    expect(
+      await errorOf(() =>
+        stub.run(viewer, { op: "createIssue", input: { projectId: project.id, title: "Nope" } }),
+      ),
+    ).toMatch(/needs the user role/);
     // ...but reads work.
     await expect(stub.run(viewer, { op: "listProjects" })).resolves.toHaveLength(1);
   });
 
   it("only admins create projects", async () => {
     const { stub } = await workspace();
-    expect(await errorOf(() => stub.run(actor("user", "u-user"), { op: "createProject", input: { key: "ABC", name: "x" } }))).toMatch(/needs the admin role/);
+    expect(
+      await errorOf(() =>
+        stub.run(actor("user", "u-user"), {
+          op: "createProject",
+          input: { key: "ABC", name: "x" },
+        }),
+      ),
+    ).toMatch(/needs the admin role/);
   });
 
   it("prevents parent cycles", async () => {
     const { stub, project } = await withProject();
     const create = async (title: string, parentId: string | null = null) =>
-      ((await stub.run(admin, { op: "createIssue", input: { projectId: project.id, title, parentId } })) as {
-        issue: Issue;
-      }).issue;
+      (
+        (await stub.run(admin, {
+          op: "createIssue",
+          input: { projectId: project.id, title, parentId },
+        })) as {
+          issue: Issue;
+        }
+      ).issue;
     const parent = await create("Parent");
     const child = await create("Child", parent.id);
-    expect(await errorOf(() => stub.run(admin, { op: "updateIssue", input: { id: parent.id, parentId: child.id } }))).toMatch(/own ancestor/);
+    expect(
+      await errorOf(() =>
+        stub.run(admin, { op: "updateIssue", input: { id: parent.id, parentId: child.id } }),
+      ),
+    ).toMatch(/own ancestor/);
   });
 });
 
@@ -69,9 +99,16 @@ describe("search", () => {
     const { stub, project } = await withProject();
     await stub.run(admin, {
       op: "createIssue",
-      input: { projectId: project.id, title: "Login page", description: "Rendering glitch in Safari" },
+      input: {
+        projectId: project.id,
+        title: "Login page",
+        description: "Rendering glitch in Safari",
+      },
     });
-    await stub.run(admin, { op: "createIssue", input: { projectId: project.id, title: "Unrelated" } });
+    await stub.run(admin, {
+      op: "createIssue",
+      input: { projectId: project.id, title: "Unrelated" },
+    });
     const hits = (await stub.run(admin, { op: "search", query: "safar" })) as Issue[];
     expect(hits.map((i) => i.title)).toEqual(["Login page"]);
   });
@@ -84,7 +121,9 @@ describe("search", () => {
     })) as { issue: Issue };
     await stub.run(admin, { op: "updateIssue", input: { id: issue.id, title: "Brand new" } });
     expect(await stub.run(admin, { op: "search", query: "old" })).toEqual([]);
-    expect(((await stub.run(admin, { op: "search", query: "brand" })) as Issue[])[0]?.id).toBe(issue.id);
+    expect(((await stub.run(admin, { op: "search", query: "brand" })) as Issue[])[0]?.id).toBe(
+      issue.id,
+    );
   });
 });
 
@@ -101,7 +140,9 @@ describe("findIssues", () => {
     const crashes = await withService((svc) => svc.findIssues({ query: "crash", limit: 2 }));
     expect(crashes.total).toBe(3);
     expect(crashes.issues).toHaveLength(2);
-    const rest = await withService((svc) => svc.findIssues({ query: "crash", limit: 2, offset: 2 }));
+    const rest = await withService((svc) =>
+      svc.findIssues({ query: "crash", limit: 2, offset: 2 }),
+    );
     expect(rest.issues).toHaveLength(1);
 
     const mine = await withService((svc) =>
@@ -109,12 +150,23 @@ describe("findIssues", () => {
     );
     expect(mine.issues.map((i) => i.title)).toEqual(["Crash on login"]);
 
-    const unassigned = await withService((svc) => svc.findIssues({ assigneeId: null, status: "todo", limit: 10 }));
-    expect(unassigned.issues.map((i) => i.title).toSorted()).toEqual(["Crash on logout", "Unrelated"]);
+    const unassigned = await withService((svc) =>
+      svc.findIssues({ assigneeId: null, status: "todo", limit: 10 }),
+    );
+    expect(unassigned.issues.map((i) => i.title).toSorted()).toEqual([
+      "Crash on logout",
+      "Unrelated",
+    ]);
     expect(unassigned.total).toBe(2);
 
-    expect(await withService((svc) => svc.findIssues({ projectId: "nope", limit: 10 }))).toEqual({ issues: [], total: 0 });
-    expect(await withService((svc) => svc.findIssues({ query: "!!", limit: 10 }))).toEqual({ issues: [], total: 0 });
+    expect(await withService((svc) => svc.findIssues({ projectId: "nope", limit: 10 }))).toEqual({
+      issues: [],
+      total: 0,
+    });
+    expect(await withService((svc) => svc.findIssues({ query: "!!", limit: 10 }))).toEqual({
+      issues: [],
+      total: 0,
+    });
   });
 });
 
@@ -164,10 +216,15 @@ describe("change log", () => {
     const b = await newIssue(stub, project, "B");
     const label = await newLabel(stub, "Bug");
     await stub.run(admin, { op: "updateIssue", input: { id: a.id, labelIds: [label.id] } });
-    await stub.run(admin, { op: "addRelation", input: { fromId: a.id, toId: b.id, type: "blocks" } });
+    await stub.run(admin, {
+      op: "addRelation",
+      input: { fromId: a.id, toId: b.id, type: "blocks" },
+    });
     const snap = await withService((svc) => svc.snapshot());
     expect(snap.labels.map((l) => l.name)).toEqual(["Bug"]);
-    expect(snap.relations).toEqual([{ id: `${a.id}:blocks:${b.id}`, fromId: a.id, toId: b.id, type: "blocks" }]);
+    expect(snap.relations).toEqual([
+      { id: `${a.id}:blocks:${b.id}`, fromId: a.id, toId: b.id, type: "blocks" },
+    ]);
     expect(snap.issues.find((i) => i.id === a.id)?.labelIds).toEqual([label.id]);
   });
 
@@ -180,15 +237,27 @@ describe("change log", () => {
     await stub.run(admin, { op: "addComment", input: { issueId: b.id, body: "other" } });
     const snap = await withService((svc) => svc.snapshot());
     expect("comments" in snap).toBe(false);
-    expect((await withService((svc) => svc.commentsFor(a.id))).map((c) => c.body)).toEqual(["first", "second"]);
+    expect((await withService((svc) => svc.commentsFor(a.id))).map((c) => c.body)).toEqual([
+      "first",
+      "second",
+    ]);
   });
 });
 
 type Stub = Awaited<ReturnType<typeof withProject>>["stub"];
 
-async function newIssue(stub: Stub, project: Project, title: string, extra: Record<string, unknown> = {}) {
-  return ((await stub.run(admin, { op: "createIssue", input: { projectId: project.id, title, ...extra } })) as { issue: Issue })
-    .issue;
+async function newIssue(
+  stub: Stub,
+  project: Project,
+  title: string,
+  extra: Record<string, unknown> = {},
+) {
+  return (
+    (await stub.run(admin, {
+      op: "createIssue",
+      input: { projectId: project.id, title, ...extra },
+    })) as { issue: Issue }
+  ).issue;
 }
 
 async function newLabel(stub: Stub, name: string, who = admin) {
@@ -203,7 +272,10 @@ describe("deleting", () => {
     const child = await newIssue(stub, project, "Survivor", { parentId: parent.id });
     const other = await newIssue(stub, project, "Other");
     await stub.run(admin, { op: "addComment", input: { issueId: parent.id, body: "hi" } });
-    await stub.run(admin, { op: "addRelation", input: { fromId: other.id, toId: parent.id, type: "blocks" } });
+    await stub.run(admin, {
+      op: "addRelation",
+      input: { fromId: other.id, toId: parent.id, type: "blocks" },
+    });
 
     const { changes } = await withService((svc) => svc.deleteIssue(admin, { id: parent.id }));
     expect(changes.map((c) => `${c.entity}:${c.op}`)).toEqual([
@@ -219,16 +291,20 @@ describe("deleting", () => {
     expect(await withService((svc) => svc.commentsFor(parent.id))).toEqual([]);
     expect(snap.relations).toEqual([]);
     // Private field via bracket access: the link table has no public reader.
-    expect(await withService((svc) => svc["db"].select().from(schema.issueLabels).all())).toEqual([]);
+    expect(await withService((svc) => svc["db"].select().from(schema.issueLabels).all())).toEqual(
+      [],
+    );
     expect(await stub.run(admin, { op: "search", query: "doomed" })).toEqual([]);
   });
 
   it("does not let read-only members delete", async () => {
     const { stub, project } = await withProject();
     const issue = await newIssue(stub, project, "Keep me");
-    expect(await errorOf(() => stub.run(actor("readonly", "u-viewer"), { op: "deleteIssue", input: { id: issue.id } }))).toMatch(
-      /needs the user role/,
-    );
+    expect(
+      await errorOf(() =>
+        stub.run(actor("readonly", "u-viewer"), { op: "deleteIssue", input: { id: issue.id } }),
+      ),
+    ).toMatch(/needs the user role/);
   });
 
   it("lets only the author or an admin delete a comment", async () => {
@@ -236,12 +312,20 @@ describe("deleting", () => {
     const issue = await newIssue(stub, project, "Thread");
     const alice = actor("user", "u-alice");
     const bob = actor("user", "u-bob");
-    const { comment } = (await stub.run(alice, { op: "addComment", input: { issueId: issue.id, body: "mine" } })) as {
+    const { comment } = (await stub.run(alice, {
+      op: "addComment",
+      input: { issueId: issue.id, body: "mine" },
+    })) as {
       comment: Comment;
     };
-    expect(await errorOf(() => withService((svc) => svc.deleteComment(bob, { id: comment.id })))).toMatch(/author or an admin/);
+    expect(
+      await errorOf(() => withService((svc) => svc.deleteComment(bob, { id: comment.id }))),
+    ).toMatch(/author or an admin/);
     await withService((svc) => svc.deleteComment(alice, { id: comment.id }));
-    const second = (await stub.run(alice, { op: "addComment", input: { issueId: issue.id, body: "again" } })) as {
+    const second = (await stub.run(alice, {
+      op: "addComment",
+      input: { issueId: issue.id, body: "again" },
+    })) as {
       comment: Comment;
     };
     await withService((svc) => svc.deleteComment(admin, { id: second.comment.id }));
@@ -252,9 +336,11 @@ describe("deleting", () => {
     const { stub, project, withService } = await withProject();
     await newIssue(stub, project, "One");
     await newIssue(stub, project, "Two");
-    expect(await errorOf(() => withService((svc) => svc.deleteProject(actor("user", "u-user"), { id: project.id })))).toMatch(
-      /needs the admin role/,
-    );
+    expect(
+      await errorOf(() =>
+        withService((svc) => svc.deleteProject(actor("user", "u-user"), { id: project.id })),
+      ),
+    ).toMatch(/needs the admin role/);
     await withService((svc) => svc.deleteProject(admin, { id: project.id }));
     const snap = await withService((svc) => svc.snapshot());
     expect(snap.projects).toEqual([]);
@@ -280,7 +366,11 @@ describe("labels", () => {
     const issue = await newIssue(stub, project, "Labelled", { labelIds: [bug.id] });
     expect(issue.labelIds).toEqual([bug.id]);
     const update = async (labelIds: string[]) =>
-      ((await stub.run(admin, { op: "updateIssue", input: { id: issue.id, labelIds } })) as { issue: Issue }).issue;
+      (
+        (await stub.run(admin, { op: "updateIssue", input: { id: issue.id, labelIds } })) as {
+          issue: Issue;
+        }
+      ).issue;
     expect((await update([ui.id, bug.id])).labelIds).toEqual([bug.id, ui.id]);
     expect((await update([])).labelIds).toEqual([]);
     expect(await errorOf(() => update(["nope"]))).toMatch(/Label nope not found/);
@@ -291,14 +381,20 @@ describe("labels", () => {
     const bug = await newLabel(stub, "Bug");
     const issue = await newIssue(stub, project, "Labelled", { labelIds: [bug.id] });
     const user = actor("user", "u-user");
-    expect(await errorOf(() => withService((svc) => svc.deleteLabel(user, { id: bug.id })))).toMatch(/needs the admin role/);
-    expect(await errorOf(() => withService((svc) => svc.updateLabel(user, { id: bug.id, name: "Defect" })))).toMatch(
-      /needs the admin role/,
-    );
+    expect(
+      await errorOf(() => withService((svc) => svc.deleteLabel(user, { id: bug.id }))),
+    ).toMatch(/needs the admin role/);
+    expect(
+      await errorOf(() =>
+        withService((svc) => svc.updateLabel(user, { id: bug.id, name: "Defect" })),
+      ),
+    ).toMatch(/needs the admin role/);
     const { changes } = await withService((svc) => svc.deleteLabel(admin, { id: bug.id }));
     expect(changes.map((c) => `${c.entity}:${c.op}`)).toEqual(["issue:upsert", "label:delete"]);
     expect((changes[0]!.row as Issue).labelIds).toEqual([]);
-    const { issue: after } = (await stub.run(admin, { op: "getIssue", idOrKey: issue.id })) as { issue: Issue };
+    const { issue: after } = (await stub.run(admin, { op: "getIssue", idOrKey: issue.id })) as {
+      issue: Issue;
+    };
     expect(after.labelIds).toEqual([]);
   });
 });
@@ -309,7 +405,9 @@ describe("relations", () => {
     const a = await newIssue(stub, project, "A");
     const b = await newIssue(stub, project, "B");
     const add = (fromId: string, toId: string, type: string) =>
-      stub.run(admin, { op: "addRelation", input: { fromId, toId, type } }) as Promise<{ relation: Relation }>;
+      stub.run(admin, { op: "addRelation", input: { fromId, toId, type } }) as Promise<{
+        relation: Relation;
+      }>;
 
     expect(await errorOf(() => add(a.id, a.id, "blocks"))).toMatch(/itself/);
     await add(a.id, b.id, "blocks");
@@ -327,10 +425,20 @@ describe("relations", () => {
       "related QUO-2",
     ]);
 
-    await stub.run(admin, { op: "removeRelation", input: { fromId: a.id, toId: b.id, type: "blocks" } });
-    expect((await withService((svc) => svc.relationsFor(a.id))).map((r) => r.type).toSorted()).toEqual(["blocks", "related"]);
+    await stub.run(admin, {
+      op: "removeRelation",
+      input: { fromId: a.id, toId: b.id, type: "blocks" },
+    });
     expect(
-      await errorOf(() => stub.run(admin, { op: "removeRelation", input: { fromId: a.id, toId: b.id, type: "blocks" } })),
+      (await withService((svc) => svc.relationsFor(a.id))).map((r) => r.type).toSorted(),
+    ).toEqual(["blocks", "related"]);
+    expect(
+      await errorOf(() =>
+        stub.run(admin, {
+          op: "removeRelation",
+          input: { fromId: a.id, toId: b.id, type: "blocks" },
+        }),
+      ),
     ).toMatch(/does not exist/);
   });
 });
@@ -386,7 +494,9 @@ describe("role table", () => {
   };
 
   it("classifies every service method", () => {
-    const methods = Object.getOwnPropertyNames(WorkspaceService.prototype).filter((m) => m !== "constructor");
+    const methods = Object.getOwnPropertyNames(WorkspaceService.prototype).filter(
+      (m) => m !== "constructor",
+    );
     expect(methods.toSorted()).toEqual(Object.keys(MIN_ROLE).toSorted());
   });
 
@@ -397,7 +507,12 @@ describe("role table", () => {
       if (!min) continue;
       const weaker = below[min]!;
       const err = await errorOf(() =>
-        withService((svc) => (svc as unknown as Record<string, (a: Actor, raw: unknown) => unknown>)[method]!(actor(weaker, "u-weak"), {})),
+        withService((svc) =>
+          (svc as unknown as Record<string, (a: Actor, raw: unknown) => unknown>)[method]!(
+            actor(weaker, "u-weak"),
+            {},
+          ),
+        ),
       );
       expect(err, `${method} as ${weaker}`).toMatch(new RegExp(`needs the ${min} role`));
     }

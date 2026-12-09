@@ -2,7 +2,6 @@
   "name": "quolo",
   "private": true,
   "license": "AGPL-3.0-only",
-  "packageManager": "pnpm@11.1.2",
   "scripts": {
     "dev": "pnpm --filter @quolo/app dev",
     "build": "pnpm --filter @quolo/app build",
@@ -16,5 +15,6 @@
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009"
-  }
+  },
+  "packageManager": "pnpm@11.1.2"
 }

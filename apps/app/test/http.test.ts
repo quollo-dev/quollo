@@ -27,12 +27,17 @@ describe("workspace access", () => {
   it("requires a session and membership to reach a workspace", async () => {
     const owner = await devLogin(uniqueName("owner"));
     const stranger = await devLogin(uniqueName("stranger"));
-    const ws = await createWorkspace(env.DIRECTORY, owner.userId, { slug: uniqueName("w"), name: "W" });
+    const ws = await createWorkspace(env.DIRECTORY, owner.userId, {
+      slug: uniqueName("w"),
+      name: "W",
+    });
     const url = `https://quolo.test/agents/workspace/${ws.workspaceId}`;
     const upgrade = { Upgrade: "websocket" };
 
     expect((await SELF.fetch(url, { headers: upgrade })).status).toBe(401);
-    expect((await SELF.fetch(url, { headers: { ...upgrade, cookie: stranger.cookie } })).status).toBe(403);
+    expect(
+      (await SELF.fetch(url, { headers: { ...upgrade, cookie: stranger.cookie } })).status,
+    ).toBe(403);
     const ok = await SELF.fetch(url, { headers: { ...upgrade, cookie: owner.cookie } });
     expect(ok.status).toBe(101);
     ok.webSocket?.accept();
@@ -41,7 +46,10 @@ describe("workspace access", () => {
 
   it("streams changes live to connected clients", async () => {
     const owner = await devLogin(uniqueName("owner"));
-    const ws = await createWorkspace(env.DIRECTORY, owner.userId, { slug: uniqueName("w"), name: "W" });
+    const ws = await createWorkspace(env.DIRECTORY, owner.userId, {
+      slug: uniqueName("w"),
+      name: "W",
+    });
     const res = await SELF.fetch(`https://quolo.test/agents/workspace/${ws.workspaceId}`, {
       headers: { Upgrade: "websocket", cookie: owner.cookie },
     });
@@ -68,14 +76,19 @@ describe("workspace access", () => {
     const issue = await call("createIssue", [{ projectId, title: "Hello live" }]);
     expect((issue.result as { issue: Issue }).issue.key).toBe("LIVE-1");
 
-    await expect.poll(() => received.flatMap((m) => m.changes).map((c) => c.entity)).toContain("issue");
+    await expect
+      .poll(() => received.flatMap((m) => m.changes).map((c) => c.entity))
+      .toContain("issue");
     socket.close();
   });
 
   it("reauthorize closes only that member's sockets: reconnect on role change, revoke on removal", async () => {
     const owner = await devLogin(uniqueName("owner"));
     const member = await devLogin(uniqueName("member"));
-    const ws = await createWorkspace(env.DIRECTORY, owner.userId, { slug: uniqueName("w"), name: "W" });
+    const ws = await createWorkspace(env.DIRECTORY, owner.userId, {
+      slug: uniqueName("w"),
+      name: "W",
+    });
     await env.DIRECTORY.prepare(
       "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'user', ?)",
     )
@@ -128,7 +141,10 @@ describe("workspace access", () => {
 
 describe("connection age", () => {
   it("expires connections after the max age", () => {
-    const state = { actor: { userId: "u", role: "user" as const, name: "u", avatarUrl: null }, connectedAt: 0 };
+    const state = {
+      actor: { userId: "u", role: "user" as const, name: "u", avatarUrl: null },
+      connectedAt: 0,
+    };
     expect(isExpired(state, MAX_CONNECTION_AGE_MS)).toBe(false);
     expect(isExpired(state, MAX_CONNECTION_AGE_MS + 1)).toBe(true);
     expect(isExpired(undefined)).toBe(true);
@@ -152,7 +168,14 @@ describe("MCP", () => {
     const res = await mcp({ jsonrpc: "2.0", id: 1, method, params });
     const text = await res.text();
     // Responses may be JSON or a single SSE event.
-    const json = JSON.parse(text.startsWith("{") ? text : text.split("\n").find((l) => l.startsWith("data:"))!.slice(5));
+    const json = JSON.parse(
+      text.startsWith("{")
+        ? text
+        : text
+            .split("\n")
+            .find((l) => l.startsWith("data:"))!
+            .slice(5),
+    );
     return json.result as T;
   }
 
@@ -169,8 +192,16 @@ describe("MCP", () => {
 
   /** A workspace the MCP dev user (MCP_DEV_USER=agent) belongs to, with one project. */
   async function agentWorkspace(projectKey: string) {
-    const agentUser = await upsertUser(env.DIRECTORY, { provider: "dev", subject: "agent", name: "agent", avatarUrl: null });
-    const ws = await createWorkspace(env.DIRECTORY, agentUser.id, { slug: uniqueName("mcp"), name: "MCP" });
+    const agentUser = await upsertUser(env.DIRECTORY, {
+      provider: "dev",
+      subject: "agent",
+      name: "agent",
+      avatarUrl: null,
+    });
+    const ws = await createWorkspace(env.DIRECTORY, agentUser.id, {
+      slug: uniqueName("mcp"),
+      name: "MCP",
+    });
     const { getAgentByName } = await import("agents");
     const stub = await getAgentByName(env.Workspace, ws.workspaceId);
     await stub.run(
@@ -185,7 +216,11 @@ describe("MCP", () => {
   });
 
   it("lists tools with annotations and output schemas", async () => {
-    type Tool = { name: string; annotations?: Record<string, unknown>; outputSchema?: { type: string } };
+    type Tool = {
+      name: string;
+      annotations?: Record<string, unknown>;
+      outputSchema?: { type: string };
+    };
     const { tools } = await rpc<{ tools: Tool[] }>("tools/list");
     const byName = new Map(tools.map((t) => [t.name, t]));
     expect([...byName.keys()].toSorted()).toEqual([
@@ -199,13 +234,24 @@ describe("MCP", () => {
       "save_issue",
       "search_issues",
     ]);
-    expect(tools.filter((t) => t.annotations?.openWorldHint !== false).map((t) => t.name)).toEqual([]);
+    expect(tools.filter((t) => t.annotations?.openWorldHint !== false).map((t) => t.name)).toEqual(
+      [],
+    );
     expect(tools.filter((t) => t.outputSchema?.type !== "object").map((t) => t.name)).toEqual([]);
     expect(byName.get("get_issue")!.annotations).toMatchObject({ readOnlyHint: true });
-    expect(byName.get("delete_issue")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(byName.get("delete_issue")!.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
     // An update overwrites the description and replaces labels.
-    expect(byName.get("save_issue")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
-    expect(byName.get("add_comment")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(byName.get("save_issue")!.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+    expect(byName.get("add_comment")!.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+    });
   });
 
   it("creates an issue that shows up in the workspace, with names instead of ids", async () => {
@@ -218,11 +264,22 @@ describe("MCP", () => {
       priority: 2,
       labels: ["bug"],
     });
-    expect(saved.issue).toMatchObject({ key: "AI-1", assignee: "agent", labels: ["bug"], priority: 2, parent: null });
+    expect(saved.issue).toMatchObject({
+      key: "AI-1",
+      assignee: "agent",
+      labels: ["bug"],
+      priority: 2,
+      parent: null,
+    });
     expect(saved.issue).not.toHaveProperty("assigneeId");
     expect(saved.issue).not.toHaveProperty("labelIds");
 
-    const child = await call("save_issue", { workspace, project: "AI", title: "Child", parent: "AI-1" });
+    const child = await call("save_issue", {
+      workspace,
+      project: "AI",
+      title: "Child",
+      parent: "AI-1",
+    });
     expect(child.issue.parent).toBe("AI-1");
 
     const found = await call("search_issues", { workspace, query: "agent" });
@@ -238,7 +295,8 @@ describe("MCP", () => {
 
   it("filters and pages search results", async () => {
     const workspace = await agentWorkspace("PG");
-    for (const title of ["One", "Two", "Three"]) await call("save_issue", { workspace, project: "PG", title });
+    for (const title of ["One", "Two", "Three"])
+      await call("save_issue", { workspace, project: "PG", title });
     await call("save_issue", { workspace, issue: "PG-2", assignee: "me", status: "todo" });
 
     const mine = await call("search_issues", { workspace, assignee: "me" });
@@ -249,7 +307,12 @@ describe("MCP", () => {
     const page1 = await call("search_issues", { workspace, project: "PG", limit: 2 });
     expect(page1.total).toBe(3);
     expect(page1.nextCursor).toBe("2");
-    const page2 = await call("search_issues", { workspace, project: "PG", limit: 2, cursor: page1.nextCursor });
+    const page2 = await call("search_issues", {
+      workspace,
+      project: "PG",
+      limit: 2,
+      cursor: page1.nextCursor,
+    });
     expect(page2.issues).toHaveLength(1);
     expect(page2.nextCursor).toBeUndefined();
     const keys = [...page1.issues, ...page2.issues].map((i: { key: string }) => i.key);
@@ -259,7 +322,8 @@ describe("MCP", () => {
   it("caps comments in get_issue and pages the rest with list_comments", async () => {
     const workspace = await agentWorkspace("CM");
     await call("save_issue", { workspace, project: "CM", title: "Long thread" });
-    for (let n = 1; n <= 22; n++) await call("add_comment", { workspace, issue: "CM-1", body: `comment ${n}` });
+    for (let n = 1; n <= 22; n++)
+      await call("add_comment", { workspace, issue: "CM-1", body: `comment ${n}` });
 
     const got = await call("get_issue", { workspace, issue: "CM-1" });
     expect(got.commentCount).toBe(22);
@@ -276,7 +340,12 @@ describe("MCP", () => {
 
   it("saves labels by name, relates issues and deletes them", async () => {
     const workspace = await agentWorkspace("REL");
-    await call("save_issue", { workspace, project: "REL", title: "Blocker", labels: ["Bug", "backend"] });
+    await call("save_issue", {
+      workspace,
+      project: "REL",
+      title: "Blocker",
+      labels: ["Bug", "backend"],
+    });
     await call("save_issue", { workspace, project: "REL", title: "Blocked", labels: ["bug"] });
 
     const listed = await call("list_projects", { workspace });
@@ -286,7 +355,9 @@ describe("MCP", () => {
     await call("add_relation", { workspace, issue: "REL-2", type: "blocked_by", other: "REL-1" });
     const got = await call("get_issue", { workspace, issue: "REL-1" });
     expect(got.labels.toSorted()).toEqual(["Bug", "backend"]);
-    expect(got.relations).toEqual([{ type: "blocks", issue: { key: "REL-2", title: "Blocked", status: "backlog" } }]);
+    expect(got.relations).toEqual([
+      { type: "blocks", issue: { key: "REL-2", title: "Blocked", status: "backlog" } },
+    ]);
 
     expect(await call("delete_issue", { workspace, issue: "REL-1" })).toEqual({ deleted: "REL-1" });
     expect((await callTool("get_issue", { workspace, issue: "REL-1" })).isError).toBe(true);

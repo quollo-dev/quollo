@@ -4,26 +4,26 @@ All TypeScript. One Cloudflare Worker serves the SPA, the live connection, and M
 
 ## Stack
 
-| Layer | Choice | Why |
-|---|---|---|
-| Runtime | Cloudflare Workers | Edge, free tier, no servers |
-| Workspace state | One Durable Object per workspace, built on the Agents SDK `Agent` class (`agents` 0.35) | SQLite + WebSockets + single writer in one place; `@callable` RPC over the WebSocket |
-| Search | SQLite FTS5 inside the DO | Officially supported in DO SQLite |
-| Directory | D1 | Global identity → workspace memberships |
-| Files (later) | R2 | No egress fees |
-| HTTP | Hono | Small, Workers-native |
-| DB access | Drizzle 0.45 (`durable-sqlite`) + raw SQL for FTS5 | Typed schema and migrations; 1.0 is still RC |
-| Validation | Zod 4 | One schema set for RPC, MCP tools, and frontend |
-| MCP | `createMcpHandler` (`agents/mcp/server`) + `@modelcontextprotocol/server` pinned to the version `agents` requires | Current recommended path (`McpAgent` is deprecated); stateless |
-| Login | Separate auth Worker: `@cloudflare/workers-oauth-provider` 1.x (`OAuthAuthorizationServer`, KV) with GitHub/Google via `beginUpstream()`; the app is an `OAuthResourceServer` | No passwords; one sign-in for web and MCP. Scaffold uses dev login + a dev MCP token |
-| Frontend | Vite 8 + React 19 + React Compiler (via `@rolldown/plugin-babel` + `reactCompilerPreset()`) | Ecosystem; agents write it well |
-| Routing | TanStack Router | Typed URL search params → shareable filtered views |
-| Client data | TanStack DB | Live queries + optimistic writes with auto-rollback |
-| UI | Tailwind v4 with semantic theme tokens (dark/light), own small components, `lucide-react` icons, `cmdk` palette | Few dependencies; components live in the repo |
-| Markdown | textarea editor + `react-markdown` / `remark-gfm` rendering | Minimal; rich editor later if needed |
-| Lint / format | Oxlint + Oxfmt | Same Oxc toolchain as Vite 8 |
-| Tests | Vitest 5 + `@cloudflare/vitest-plugin` (`cloudflareTest()`) | Runs in the real Workers runtime, DOs included |
-| Language | TypeScript 7 (native compiler) | Fast typecheck |
+| Layer           | Choice                                                                                                                                                                        | Why                                                                                  |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Runtime         | Cloudflare Workers                                                                                                                                                            | Edge, free tier, no servers                                                          |
+| Workspace state | One Durable Object per workspace, built on the Agents SDK `Agent` class (`agents` 0.35)                                                                                       | SQLite + WebSockets + single writer in one place; `@callable` RPC over the WebSocket |
+| Search          | SQLite FTS5 inside the DO                                                                                                                                                     | Officially supported in DO SQLite                                                    |
+| Directory       | D1                                                                                                                                                                            | Global identity → workspace memberships                                              |
+| Files (later)   | R2                                                                                                                                                                            | No egress fees                                                                       |
+| HTTP            | Hono                                                                                                                                                                          | Small, Workers-native                                                                |
+| DB access       | Drizzle 0.45 (`durable-sqlite`) + raw SQL for FTS5                                                                                                                            | Typed schema and migrations; 1.0 is still RC                                         |
+| Validation      | Zod 4                                                                                                                                                                         | One schema set for RPC, MCP tools, and frontend                                      |
+| MCP             | `createMcpHandler` (`agents/mcp/server`) + `@modelcontextprotocol/server` pinned to the version `agents` requires                                                             | Current recommended path (`McpAgent` is deprecated); stateless                       |
+| Login           | Separate auth Worker: `@cloudflare/workers-oauth-provider` 1.x (`OAuthAuthorizationServer`, KV) with GitHub/Google via `beginUpstream()`; the app is an `OAuthResourceServer` | No passwords; one sign-in for web and MCP. Scaffold uses dev login + a dev MCP token |
+| Frontend        | Vite 8 + React 19 + React Compiler (via `@rolldown/plugin-babel` + `reactCompilerPreset()`)                                                                                   | Ecosystem; agents write it well                                                      |
+| Routing         | TanStack Router                                                                                                                                                               | Typed URL search params → shareable filtered views                                   |
+| Client data     | TanStack DB                                                                                                                                                                   | Live queries + optimistic writes with auto-rollback                                  |
+| UI              | Tailwind v4 with semantic theme tokens (dark/light), own small components, `lucide-react` icons, `cmdk` palette                                                               | Few dependencies; components live in the repo                                        |
+| Markdown        | textarea editor + `react-markdown` / `remark-gfm` rendering                                                                                                                   | Minimal; rich editor later if needed                                                 |
+| Lint / format   | Oxlint + Oxfmt                                                                                                                                                                | Same Oxc toolchain as Vite 8                                                         |
+| Tests           | Vitest 5 + `@cloudflare/vitest-plugin` (`cloudflareTest()`)                                                                                                                   | Runs in the real Workers runtime, DOs included                                       |
+| Language        | TypeScript 7 (native compiler)                                                                                                                                                | Fast typecheck                                                                       |
 
 No meta-framework, no SSR (logged-in app), no global state library.
 
@@ -53,10 +53,10 @@ UI, MCP, and any future API call the same service layer inside the DO, so agent 
 
 ## Costs
 
-| Plan | Key limits |
-|---|---|
-| Free | 100k Worker req/day · 100k DO req/day · 100k SQLite rows written/day · 5 GB storage, 1 GB per DO. Over a limit → requests **fail** until 00:00 UTC. |
-| Paid ($5/mo min) | 10M Worker req/mo (+$0.30/M) · 1M DO req/mo (+$0.15/M) · 50M rows written/mo (+$1/M) · 25B rows read/mo · 10 GB per DO |
+| Plan             | Key limits                                                                                                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Free             | 100k Worker req/day · 100k DO req/day · 100k SQLite rows written/day · 5 GB storage, 1 GB per DO. Over a limit → requests **fail** until 00:00 UTC. |
+| Paid ($5/mo min) | 10M Worker req/mo (+$0.30/M) · 1M DO req/mo (+$0.15/M) · 50M rows written/mo (+$1/M) · 25B rows read/mo · 10 GB per DO                              |
 
 WebSockets: incoming messages billed 20:1, outgoing free, hibernated connections cost nothing.
 

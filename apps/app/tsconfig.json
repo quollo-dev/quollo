@@ -17,5 +17,12 @@
     "skipLibCheck": true,
     "paths": { "~/*": ["./src/*"] }
   },
-  "include": ["src", "test", "build", "worker-configuration.d.ts", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "build",
+    "worker-configuration.d.ts",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
 }

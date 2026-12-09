@@ -295,7 +295,10 @@ export class WorkspaceDO extends Agent<Env> {
       conn.close(CLOSE_REAUTHENTICATE, "reauthenticate");
       expired.push(conn.id);
     }
-    this.broadcast(JSON.stringify({ type: "quolo:changes", changes } satisfies ChangeMessage), expired);
+    this.broadcast(
+      JSON.stringify({ type: "quolo:changes", changes } satisfies ChangeMessage),
+      expired,
+    );
     return changes[changes.length - 1]!.version;
   }
 }

@@ -11,7 +11,9 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         bindings: {
-          TEST_DIRECTORY_MIGRATIONS: await readD1Migrations(new URL("./directory-migrations", import.meta.url).pathname),
+          TEST_DIRECTORY_MIGRATIONS: await readD1Migrations(
+            new URL("./directory-migrations", import.meta.url).pathname,
+          ),
           DEV_LOGIN: "true",
           SESSION_SECRET: "test-secret",
           MCP_DEV_TOKEN: "test-mcp-token",
