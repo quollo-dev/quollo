@@ -26,7 +26,7 @@
     {
       "binding": "DIRECTORY",
       "database_name": "quollo-directory",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "44935018-5d17-401c-8c42-de1c9bd059ff",
       "migrations_dir": "directory-migrations",
     },
   ],
