@@ -107,7 +107,7 @@ async function relationInput(
 }
 
 /** Server-level guidance, sent once to the client (MCP `instructions`). */
-const INSTRUCTIONS = `quolo is an issue tracker. Issues have keys like QUO-12 (project key + number); every tool accepts keys, member names and label names, never needs ids.
+const INSTRUCTIONS = `quollo is an issue tracker. Issues have keys like QUO-12 (project key + number); every tool accepts keys, member names and label names, never needs ids.
 Pass "workspace" (a slug) unless you belong to exactly one workspace. Start with list_projects to see projects, members and labels.
 Assignee "me" is you. Priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. Statuses: ${STATUSES.join(", ")}.`;
 
@@ -137,7 +137,7 @@ const ADD: Annotations = { readOnlyHint: false, destructiveHint: false, idempote
  */
 function createServer(env: Env, userId: string) {
   const server = new McpServer(
-    { name: "quolo", version: "0.1.0" },
+    { name: "quollo", version: "0.1.0" },
     {
       instructions: INSTRUCTIONS,
       // The tool list is the same for every user and only changes on deploy.

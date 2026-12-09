@@ -1,12 +1,12 @@
 {
-  "name": "quolo",
+  "name": "quollo",
   "private": true,
   "license": "AGPL-3.0-only",
   "scripts": {
-    "dev": "pnpm --filter @quolo/app dev",
-    "build": "pnpm --filter @quolo/app build",
-    "test": "pnpm --filter @quolo/app test",
-    "typecheck": "pnpm --filter @quolo/app typecheck",
+    "dev": "pnpm --filter @quollo/app dev",
+    "build": "pnpm --filter @quollo/app build",
+    "test": "pnpm --filter @quollo/app test",
+    "typecheck": "pnpm --filter @quollo/app typecheck",
     "lint": "oxlint --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check"

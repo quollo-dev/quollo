@@ -37,7 +37,7 @@ function Home() {
     return (
       <Shell>
         <div className="flex flex-col gap-1 text-center">
-          <h1 className="text-[17px] font-semibold">Sign in to quolo</h1>
+          <h1 className="text-[17px] font-semibold">Sign in to quollo</h1>
           <p className="text-[13px] text-muted">Dev login. GitHub and Google sign-in are coming.</p>
         </div>
         <form

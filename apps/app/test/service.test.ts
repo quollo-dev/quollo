@@ -11,7 +11,7 @@ async function withProject(backlogEnabled = true) {
   // run() also registers the actor as a member.
   const project = (await ws.stub.run(admin, {
     op: "createProject",
-    input: { key: "QUO", name: "Quolo", backlogEnabled },
+    input: { key: "QUO", name: "Quollo", backlogEnabled },
   })) as { project: Project };
   return { ...ws, project: project.project };
 }

@@ -1,7 +1,7 @@
 import { ROLES, type Actor } from "../shared/model";
 
 /** Header the Worker sets after authenticating; the DO is only reachable through the Worker's checks. */
-export const ACTOR_HEADER = "x-quolo-actor";
+export const ACTOR_HEADER = "x-quollo-actor";
 
 export function encodeActor(actor: Actor): string {
   return encodeURIComponent(JSON.stringify(actor));

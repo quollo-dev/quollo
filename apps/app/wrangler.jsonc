@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "quolo",
+  "name": "quollo",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
@@ -15,7 +15,7 @@
   "d1_databases": [
     {
       "binding": "DIRECTORY",
-      "database_name": "quolo-directory",
+      "database_name": "quollo-directory",
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "directory-migrations",
     },

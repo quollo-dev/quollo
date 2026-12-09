@@ -296,7 +296,7 @@ export class WorkspaceDO extends Agent<Env> {
       expired.push(conn.id);
     }
     this.broadcast(
-      JSON.stringify({ type: "quolo:changes", changes } satisfies ChangeMessage),
+      JSON.stringify({ type: "quollo:changes", changes } satisfies ChangeMessage),
       expired,
     );
     return changes[changes.length - 1]!.version;

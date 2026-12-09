@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 type Theme = "dark" | "light";
-const KEY = "quolo:theme";
+const KEY = "quollo:theme";
 const listeners = new Set<() => void>();
 
 function current(): Theme {

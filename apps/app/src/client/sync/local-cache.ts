@@ -14,13 +14,13 @@ import type { Change, Entity, EntityRow } from "../../shared/model";
  * fetches the changes since `version`. Only an accelerator: every failure is logged and ignored,
  * and the server stays the source of truth.
  *
- * One database per user and workspace (`quolo:<userId>:<workspaceId>`): one store per entity,
+ * One database per user and workspace (`quollo:<userId>:<workspaceId>`): one store per entity,
  * keyed by row id, plus `meta` for the version.
  */
 
 /** Bump whenever a row shape in shared/model changes: an older cache is then dropped. */
 const CACHE_SCHEMA = 1;
-const PREFIX = "quolo:";
+const PREFIX = "quollo:";
 const ENTITIES = ["project", "issue", "member", "comment", "label", "relation"] as const;
 const META = "meta";
 const BY_ISSUE = "byIssue";
@@ -60,7 +60,7 @@ export class LocalCache {
       });
       return db;
     } catch (e) {
-      console.warn("[quolo] local cache unavailable", e);
+      console.warn("[quollo] local cache unavailable", e);
       return null;
     }
   }
@@ -78,7 +78,7 @@ export class LocalCache {
         return { version, rows };
       });
     } catch (e) {
-      console.warn("[quolo] local cache read failed", e);
+      console.warn("[quollo] local cache read failed", e);
       return null;
     }
   }
@@ -147,13 +147,13 @@ export class LocalCache {
       try {
         await executeTransaction(db, [...ENTITIES, META], "readwrite", (_tx, stores) => fn(stores));
       } catch (e) {
-        console.warn("[quolo] local cache write failed", e);
+        console.warn("[quollo] local cache write failed", e);
       }
     })();
   }
 }
 
-/** Delete every quolo cache in this browser (sign-out, or the session ended). */
+/** Delete every quollo cache in this browser (sign-out, or the session ended). */
 export async function clearAllCaches() {
   if (!supported() || !indexedDB.databases) return;
   const dbs = await indexedDB.databases().catch(() => []);

@@ -1,4 +1,4 @@
-# quolo — idea
+# quollo — idea
 
 A minimal, free, open-source (AGPL) replacement for Linear/Jira. AI-first: agents are first-class users via MCP.
 

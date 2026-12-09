@@ -124,7 +124,7 @@ export type Snapshot = {
 export type CommentsReply = { version: number; comments: Comment[] };
 
 /** Broadcast frame. The `type` keeps it apart from the Agents SDK's own protocol frames. */
-export type ChangeMessage = { type: "quolo:changes"; changes: Change[] };
+export type ChangeMessage = { type: "quollo:changes"; changes: Change[] };
 
 export type Actor = { userId: string; role: Role; name: string; avatarUrl: string | null };
 

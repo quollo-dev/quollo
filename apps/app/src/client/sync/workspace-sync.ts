@@ -38,7 +38,7 @@ function commit(sink: SyncParams) {
   if (receipt !== true) {
     receipt.catch((e: unknown) => {
       if (!(e instanceof Error && e.name === "AbortError"))
-        console.error("[quolo] sync commit failed", e);
+        console.error("[quollo] sync commit failed", e);
     });
   }
 }
@@ -230,7 +230,7 @@ export class WorkspaceSync {
     let load = this.commentLoads.get(issueId);
     if (!load) {
       load = this.fetchComments(issueId)
-        .catch((e) => console.error("[quolo] loading comments failed", e))
+        .catch((e) => console.error("[quollo] loading comments failed", e))
         .finally(() => this.commentLoads.delete(issueId));
       this.commentLoads.set(issueId, load);
     }
@@ -312,7 +312,7 @@ export class WorkspaceSync {
         this.notify();
       }
     } catch (e) {
-      console.error("[quolo] sync failed", e);
+      console.error("[quollo] sync failed", e);
     }
   }
 
@@ -378,7 +378,7 @@ export class WorkspaceSync {
   }
 
   private onMessage(data: unknown) {
-    if (typeof data !== "string" || !data.startsWith('{"type":"quolo:changes"')) return;
+    if (typeof data !== "string" || !data.startsWith('{"type":"quollo:changes"')) return;
     const { changes } = JSON.parse(data) as ChangeMessage;
     if (!this.loaded || this.catchingUp) {
       this.buffer.push(...changes);

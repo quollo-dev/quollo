@@ -12,7 +12,7 @@ import { createWorkspace, upsertUser } from "../src/worker/directory";
 import { uniqueName } from "./helpers";
 
 async function devLogin(name: string) {
-  const res = await SELF.fetch("https://quolo.test/api/dev-login", {
+  const res = await SELF.fetch("https://quollo.test/api/dev-login", {
     method: "POST",
     body: JSON.stringify({ name }),
     headers: { "content-type": "application/json" },
@@ -31,7 +31,7 @@ describe("workspace access", () => {
       slug: uniqueName("w"),
       name: "W",
     });
-    const url = `https://quolo.test/agents/workspace/${ws.workspaceId}`;
+    const url = `https://quollo.test/agents/workspace/${ws.workspaceId}`;
     const upgrade = { Upgrade: "websocket" };
 
     expect((await SELF.fetch(url, { headers: upgrade })).status).toBe(401);
@@ -50,7 +50,7 @@ describe("workspace access", () => {
       slug: uniqueName("w"),
       name: "W",
     });
-    const res = await SELF.fetch(`https://quolo.test/agents/workspace/${ws.workspaceId}`, {
+    const res = await SELF.fetch(`https://quollo.test/agents/workspace/${ws.workspaceId}`, {
       headers: { Upgrade: "websocket", cookie: owner.cookie },
     });
     const socket = res.webSocket!;
@@ -60,7 +60,7 @@ describe("workspace access", () => {
     const replies = new Map<string, (v: unknown) => void>();
     socket.addEventListener("message", (e) => {
       const msg = JSON.parse(e.data as string);
-      if (msg.type === "quolo:changes") received.push(msg);
+      if (msg.type === "quollo:changes") received.push(msg);
       if (msg.type === "rpc" && msg.done !== false) replies.get(msg.id)?.(msg);
     });
     const call = (method: string, args: unknown[]) =>
@@ -97,7 +97,7 @@ describe("workspace access", () => {
 
     /** Opens a socket and waits for an RPC round trip, so onConnect has registered it. */
     const connect = async (cookie: string) => {
-      const res = await SELF.fetch(`https://quolo.test/agents/workspace/${ws.workspaceId}`, {
+      const res = await SELF.fetch(`https://quollo.test/agents/workspace/${ws.workspaceId}`, {
         headers: { Upgrade: "websocket", cookie },
       });
       const socket = res.webSocket!;
@@ -153,7 +153,7 @@ describe("connection age", () => {
 
 describe("MCP", () => {
   const mcp = (body: unknown, token = "test-mcp-token") =>
-    SELF.fetch("https://quolo.test/mcp", {
+    SELF.fetch("https://quollo.test/mcp", {
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,

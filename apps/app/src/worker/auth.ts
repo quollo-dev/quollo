@@ -2,7 +2,7 @@
  * Signed session cookie: `<userId>.<expiresAtMs>.<hmac>`. Stateless, no session table.
  * The real login (GitHub/Google via the OAuth Worker) will mint the same cookie.
  */
-export const SESSION_COOKIE = "quolo_session";
+export const SESSION_COOKIE = "quollo_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const enc = new TextEncoder();

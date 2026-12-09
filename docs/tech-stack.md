@@ -1,4 +1,4 @@
-# quolo — tech stack
+# quollo — tech stack
 
 All TypeScript. One Cloudflare Worker serves the SPA, the live connection, and MCP.
 

@@ -21,7 +21,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
  * The last answer is also kept in localStorage, so a returning visit renders at once and
  * revalidates in the background (see `onMeChange`).
  */
-const ME_KEY = "quolo:me";
+const ME_KEY = "quollo:me";
 let meCache: Promise<Me | null> | null = null;
 /** Bumped by every reset, so an answer fetched before a mutation is not stored after it. */
 let meGeneration = 0;

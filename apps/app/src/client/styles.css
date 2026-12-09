@@ -80,60 +80,60 @@ body {
 }
 
 /* Markdown */
-.prose-quolo {
+.prose-quollo {
   @apply text-[13.5px] leading-relaxed text-fg;
 }
-.prose-quolo > * + * {
+.prose-quollo > * + * {
   @apply mt-2.5;
 }
-.prose-quolo h1 {
+.prose-quollo h1 {
   @apply text-lg font-semibold;
 }
-.prose-quolo h2 {
+.prose-quollo h2 {
   @apply text-base font-semibold;
 }
-.prose-quolo h3 {
+.prose-quollo h3 {
   @apply text-sm font-semibold;
 }
-.prose-quolo a {
+.prose-quollo a {
   @apply text-accent underline-offset-2 hover:underline;
 }
-.prose-quolo ul {
+.prose-quollo ul {
   @apply list-disc pl-5;
 }
-.prose-quolo ol {
+.prose-quollo ol {
   @apply list-decimal pl-5;
 }
-.prose-quolo li + li {
+.prose-quollo li + li {
   @apply mt-1;
 }
-.prose-quolo code {
+.prose-quollo code {
   @apply rounded bg-hover px-1 py-0.5 font-mono text-[12px];
 }
-.prose-quolo pre {
+.prose-quollo pre {
   @apply overflow-x-auto rounded-md border border-line bg-panel p-3;
 }
-.prose-quolo pre code {
+.prose-quollo pre code {
   @apply bg-transparent p-0;
 }
-.prose-quolo blockquote {
+.prose-quollo blockquote {
   @apply border-l-2 border-line pl-3 text-muted;
 }
-.prose-quolo input[type="checkbox"] {
+.prose-quollo input[type="checkbox"] {
   @apply mr-1.5 align-middle;
 }
-.prose-quolo table {
+.prose-quollo table {
   @apply w-full border-collapse text-[12.5px];
 }
-.prose-quolo th,
-.prose-quolo td {
+.prose-quollo th,
+.prose-quollo td {
   @apply border border-line px-2 py-1 text-left;
 }
 
 .cmdk-group [cmdk-group-heading] {
   @apply px-2.5 pt-2 pb-1 text-[11px] font-medium text-faint;
 }
-.prose-quolo ul:has(> li > input[type="checkbox"]) {
+.prose-quollo ul:has(> li > input[type="checkbox"]) {
   @apply list-none pl-0.5;
 }
 
