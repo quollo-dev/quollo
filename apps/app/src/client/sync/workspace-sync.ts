@@ -313,6 +313,9 @@ export class WorkspaceSync {
       }
     } catch (e) {
       console.error("[quollo] sync failed", e);
+      // e.g. rate limited: try again while this socket is still up, or "open" will on reconnect.
+      if (this.status === "online")
+        setTimeout(() => this.status === "online" && void this.load(), 2_000);
     }
   }
 

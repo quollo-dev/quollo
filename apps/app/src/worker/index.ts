@@ -1,5 +1,6 @@
 import { getAgentByName, routeAgentRequest } from "agents";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { ACTOR_HEADER, encodeActor } from "./actor";
 import {
@@ -13,11 +14,12 @@ import {
   bumpSessionVersion,
   createWorkspace,
   getUser,
+  WorkspaceQuotaError,
   listMemberships,
   resolveActor,
   upsertUser,
 } from "./directory";
-import { clientIp, limited } from "./limits";
+import { MAX_BODY_BYTES, clientIp, limited } from "./limits";
 import { enabledProviders, loginRoutes } from "./login";
 import { handleOAuth } from "./oauth";
 
@@ -48,6 +50,14 @@ const secret = (env: Env) => {
 };
 
 const login = loginRoutes(secret);
+
+api.use(
+  "*",
+  bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => c.json({ error: "Request too large" }, 413),
+  }),
+);
 
 // Cookie-authenticated writes must come from our own pages.
 api.use("*", async (c, next) => {
@@ -131,6 +141,7 @@ api.post("/workspaces", async (c) => {
   try {
     return c.json(await createWorkspace(c.env.DIRECTORY, c.var.userId, body.data));
   } catch (e) {
+    if (e instanceof WorkspaceQuotaError) return c.json({ error: e.message }, 403);
     if (String(e).includes("UNIQUE")) return c.json({ error: "That slug is taken" }, 409);
     throw e;
   }
@@ -155,6 +166,8 @@ export default {
       if (!isSameOrigin(req)) return new Response("Forbidden", { status: 403 });
       const userId = await readSession(secret(env), req, env.DIRECTORY);
       if (!userId) return new Response("Unauthorized", { status: 401 });
+      const tooMany = await limited(env.API_LIMITER, `user:${userId}`);
+      if (tooMany) return tooMany;
       const actor = await resolveActor(env.DIRECTORY, userId, route.name);
       if (!actor) return new Response("Forbidden", { status: 403 });
       const forwarded = new Request(req);

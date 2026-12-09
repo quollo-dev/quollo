@@ -44,9 +44,13 @@ export type IssueFilter = {
 /** How many change-log rows to keep for reconnect catch-up. Older clients reload a snapshot. */
 export const CHANGE_LOG_KEEP = 5_000;
 
+/** Search input past these is ignored. */
+export const MAX_QUERY_LENGTH = 200;
+const MAX_QUERY_WORDS = 16;
+
 export class ServiceError extends Error {
   constructor(
-    readonly code: "forbidden" | "not_found" | "invalid" | "conflict",
+    readonly code: "forbidden" | "not_found" | "invalid" | "conflict" | "rate_limited",
     message: string,
   ) {
     super(message);
@@ -724,6 +728,10 @@ function toRelation(row: typeof s.issueRelations.$inferSelect): Relation {
 
 /** Turn free text into a safe FTS5 prefix query: each word quoted, last word prefix-matched. */
 function toFtsQuery(input: string): string {
-  const words = input.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  // Bounded: a socket frame can carry megabytes, and each word becomes a MATCH term.
+  const words = (input.slice(0, MAX_QUERY_LENGTH).match(/[\p{L}\p{N}_]+/gu) ?? []).slice(
+    0,
+    MAX_QUERY_WORDS,
+  );
   return words.map((w, i) => `"${w}"${i === words.length - 1 ? "*" : ""}`).join(" ");
 }

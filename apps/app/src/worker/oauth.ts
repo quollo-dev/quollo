@@ -8,7 +8,7 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import { readSession } from "./auth";
 import { getUser } from "./directory";
-import { clientIp, limited } from "./limits";
+import { capBody, clientIp, limited, tooLarge } from "./limits";
 import { handleMcp } from "./mcp";
 
 /**
@@ -62,7 +62,9 @@ function servers(env: Env): Servers {
             headers: { "WWW-Authenticate": 'Bearer error="invalid_token"' },
           });
         return (
-          (await limited(e.API_LIMITER, `user:${userId}`)) ?? handleMcp(request, e, ctx, userId)
+          tooLarge(request) ??
+          (await limited(e.MCP_LIMITER, `user:${userId}`)) ??
+          handleMcp(capBody(request), e, ctx, userId)
         );
       },
     },

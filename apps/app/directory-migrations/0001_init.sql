@@ -13,8 +13,11 @@ CREATE TABLE workspaces (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at INTEGER NOT NULL
 );
+
+CREATE INDEX workspaces_created_by ON workspaces (created_by);
 
 CREATE TABLE memberships (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

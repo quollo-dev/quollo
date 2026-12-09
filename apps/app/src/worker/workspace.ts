@@ -7,6 +7,7 @@ import {
   type ChangeMessage,
   CLOSE_REAUTHENTICATE,
   CLOSE_REVOKED,
+  CLOSE_TOO_MANY_CONNECTIONS,
   CLOSE_UNAUTHENTICATED,
   type CommentsReply,
   CONNECTION_EXPIRED,
@@ -16,9 +17,16 @@ import {
 import migrations from "./db/migrations/migrations.js";
 import * as schema from "./db/schema";
 import { ACTOR_HEADER, decodeActor } from "./actor";
+import { TokenBucket } from "./limits";
 import { type IssueFilter, ServiceError, WorkspaceService } from "./service/workspace-service";
 
 type ConnState = { actor: Actor; connectedAt: number };
+
+/** Per user, per workspace: a burst of 60 calls, then 10 a second (search typing is ≤7/s). */
+const CALL_BURST = 60;
+const CALLS_PER_SECOND = 10;
+/** Sockets one user may hold open to one workspace (tabs, devices). */
+const MAX_CONNECTIONS_PER_USER = 10;
 
 export function isExpired(state: ConnState | null | undefined, now = Date.now()): boolean {
   // A state without connectedAt (written before it existed) has no known age: treat it as expired.
@@ -52,6 +60,8 @@ export type WorkspaceOp =
  */
 export class WorkspaceDO extends Agent<Env> {
   #svc: WorkspaceService | undefined;
+  /** In memory: lost on hibernation, which only follows idleness, when every bucket is full. */
+  #buckets = new Map<string, TokenBucket>();
 
   get #service(): WorkspaceService {
     if (!this.#svc) throw new Error("workspace not started");
@@ -77,6 +87,13 @@ export class WorkspaceDO extends Agent<Env> {
     const actor = decodeActor(ctx.request.headers.get(ACTOR_HEADER));
     if (!actor) {
       connection.close(CLOSE_UNAUTHENTICATED, "unauthenticated");
+      return;
+    }
+    let open = 0;
+    for (const conn of this.getConnections<ConnState>())
+      if (conn.state?.actor.userId === actor.userId) open++;
+    if (open >= MAX_CONNECTIONS_PER_USER) {
+      connection.close(CLOSE_TOO_MANY_CONNECTIONS, "too many connections");
       return;
     }
     connection.setState({ actor, connectedAt: Date.now() } satisfies ConnState);
@@ -297,7 +314,20 @@ export class WorkspaceDO extends Agent<Env> {
       setTimeout(() => conn!.close(CLOSE_REAUTHENTICATE, "reauthenticate"), 0);
       throw new Error(CONNECTION_EXPIRED);
     }
+    this.#spend(state.actor.userId);
     return state.actor;
+  }
+
+  /**
+   * Every socket call spends from the caller's budget in this workspace. Not `run()`: one MCP tool
+   * call makes several of those, and the Worker already limits /mcp per user.
+   */
+  #spend(userId: string) {
+    let bucket = this.#buckets.get(userId);
+    if (!bucket)
+      this.#buckets.set(userId, (bucket = new TokenBucket(CALL_BURST, CALLS_PER_SECOND)));
+    if (!bucket.take())
+      throw new ServiceError("rate_limited", "Too many requests. Slow down and try again.");
   }
 
   private publishResult<T extends { changes: Change[] }>({ changes, ...rest }: T) {

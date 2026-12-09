@@ -4,6 +4,7 @@ import {
   type ChangeMessage,
   CLOSE_REAUTHENTICATE,
   CLOSE_REVOKED,
+  CLOSE_TOO_MANY_CONNECTIONS,
   type Issue,
   MAX_CONNECTION_AGE_MS,
 } from "../src/shared/model";
@@ -250,6 +251,60 @@ describe("workspace access", () => {
       .poll(() => received.flatMap((m) => m.changes).map((c) => c.entity))
       .toContain("issue");
     socket.close();
+  });
+
+  it("caps a user's sockets and calls per workspace", async () => {
+    const owner = await devLogin(uniqueName("owner"));
+    const ws = await createWorkspace(env.DIRECTORY, owner.userId, {
+      slug: uniqueName("w"),
+      name: "W",
+    });
+    const open = async () => {
+      const res = await SELF.fetch(`${ORIGIN}/agents/workspace/${ws.workspaceId}`, {
+        headers: { Upgrade: "websocket", cookie: owner.cookie },
+      });
+      const socket = res.webSocket!;
+      const closed = new Promise<number>((resolve) =>
+        socket.addEventListener("close", (e) => resolve(e.code)),
+      );
+      const replies = new Map<string, (r: { success: boolean; error?: string }) => void>();
+      socket.addEventListener("message", (e) => {
+        const msg = JSON.parse(e.data as string);
+        if (msg.type === "rpc" && msg.done !== false) replies.get(msg.id)?.(msg);
+      });
+      socket.accept();
+      const call = () =>
+        new Promise<{ success: boolean; error?: string }>((resolve) => {
+          const id = crypto.randomUUID();
+          replies.set(id, resolve);
+          socket.send(JSON.stringify({ type: "rpc", id, method: "changesSince", args: [0] }));
+        });
+      return { socket, closed, call };
+    };
+
+    const sockets: Awaited<ReturnType<typeof open>>[] = [];
+    for (let i = 0; i < 10; i++) {
+      const s = await open();
+      // A round trip, so onConnect has registered it before the next one counts.
+      expect((await s.call()).success).toBe(true);
+      sockets.push(s);
+    }
+    expect(await (await open()).closed).toBe(CLOSE_TOO_MANY_CONNECTIONS);
+
+    // 10 calls spent above; a burst of 60 more runs past the budget of 60.
+    const burst = await Promise.all(Array.from({ length: 60 }, () => sockets[0]!.call()));
+    expect(burst.some((r) => !r.success && r.error?.includes("Too many requests"))).toBe(true);
+    for (const s of sockets) s.socket.close();
+  });
+
+  it("refuses oversized API bodies", async () => {
+    const owner = await devLogin(uniqueName("owner"));
+    const res = await SELF.fetch(`${ORIGIN}/api/workspaces`, {
+      method: "POST",
+      body: JSON.stringify({ name: "x".repeat(2 * 1024 * 1024), slug: uniqueName("big") }),
+      headers: { "content-type": "application/json", origin: ORIGIN, cookie: owner.cookie },
+    });
+    expect(res.status).toBe(413);
   });
 
   it("reauthorize closes only that member's sockets: reconnect on role change, revoke on removal", async () => {
@@ -546,6 +601,33 @@ describe("MCP", () => {
     );
     return ws.slug;
   }
+
+  it("refuses oversized bodies, declared or streamed", async () => {
+    const big = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "x".repeat(2 * 1024 * 1024) });
+    const send = (body: BodyInit) =>
+      SELF.fetch("https://quollo.test/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${agentToken}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body,
+      });
+    expect((await send(big)).status).toBe(413);
+    // Chunked: no Content-Length, so only the stream cap stops it.
+    const bytes = new TextEncoder().encode(big);
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < bytes.length; i += 64 * 1024) c.enqueue(bytes.slice(i, i + 64 * 1024));
+        c.close();
+      },
+    });
+    const res = await send(stream);
+    expect(res.ok).toBe(false);
+    await res.body?.cancel();
+  });
 
   it("rejects requests without the token", async () => {
     expect((await mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "wrong")).status).toBe(401);

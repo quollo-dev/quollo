@@ -32,6 +32,11 @@ export const CLOSE_UNAUTHENTICATED = 4401;
 /** Membership was removed while connected: drop local data, don't reconnect. */
 export const CLOSE_REVOKED = 4403;
 /**
+ * The user already has the most sockets a workspace allows open. Outside 4000–4999, so the client
+ * keeps retrying with backoff and gets in once another tab closes.
+ */
+export const CLOSE_TOO_MANY_CONNECTIONS = 3429;
+/**
  * Reconnect, which re-runs the session and membership checks (connection too old, or role
  * changed). Outside 4000–4999 so the client does reconnect.
  */

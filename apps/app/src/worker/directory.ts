@@ -46,6 +46,15 @@ export async function listMemberships(db: D1Database, userId: string): Promise<D
   return results;
 }
 
+/** Workspaces one user may create: each is a directory entry plus, once opened, a Durable Object. */
+export const MAX_WORKSPACES_PER_USER = 10;
+
+export class WorkspaceQuotaError extends Error {
+  constructor() {
+    super(`You can create up to ${MAX_WORKSPACES_PER_USER} workspaces`);
+  }
+}
+
 export async function createWorkspace(
   db: D1Database,
   ownerId: string,
@@ -53,16 +62,22 @@ export async function createWorkspace(
 ): Promise<DirMembership> {
   const id = crypto.randomUUID();
   const now = Date.now();
-  await db.batch([
-    db
-      .prepare("INSERT INTO workspaces (id, slug, name, created_at) VALUES (?, ?, ?, ?)")
-      .bind(id, w.slug, w.name, now),
+  // The count and the insert are one statement, so concurrent creates can't pass the cap together.
+  const [inserted] = await db.batch([
     db
       .prepare(
-        "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'admin', ?)",
+        `INSERT INTO workspaces (id, slug, name, created_by, created_at)
+         SELECT ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM workspaces WHERE created_by = ?) < ?`,
       )
-      .bind(ownerId, id, now),
+      .bind(id, w.slug, w.name, ownerId, now, ownerId, MAX_WORKSPACES_PER_USER),
+    db
+      .prepare(
+        `INSERT INTO memberships (user_id, workspace_id, role, created_at)
+         SELECT ?, ?, 'admin', ? WHERE EXISTS (SELECT 1 FROM workspaces WHERE id = ?)`,
+      )
+      .bind(ownerId, id, now, id),
   ]);
+  if (!inserted?.meta.changes) throw new WorkspaceQuotaError();
   return { workspaceId: id, slug: w.slug, name: w.name, role: "admin" };
 }
 

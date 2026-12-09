@@ -21,6 +21,7 @@ import {
   issueSummarySchema,
   searchResultSchema,
 } from "./mcp-views";
+import { MAX_QUERY_LENGTH } from "./service/workspace-service";
 import type { WorkspaceOp } from "./workspace";
 
 const workspaceArg = z
@@ -249,7 +250,11 @@ function createServer(env: Env, userId: string) {
         "back, narrow the filters rather than paging through everything.",
       input: z.object({
         workspace: workspaceArg,
-        query: z.string().optional().describe("Words to match in title or description"),
+        query: z
+          .string()
+          .max(MAX_QUERY_LENGTH)
+          .optional()
+          .describe("Words to match in title or description"),
         status: z.enum(STATUSES).optional(),
         assignee: assigneeArg,
         project: z.string().optional().describe("Project key, e.g. QUO"),
