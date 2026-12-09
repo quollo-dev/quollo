@@ -27,12 +27,15 @@ export async function workspace() {
 }
 
 /**
- * The error message of a rejected call, or null. Durable Object RPC promises reject "remotely",
- * and `expect(...).rejects` leaves an unhandled copy behind, so catch explicitly.
+ * The error message of a failed call, or null: a rejection, or `WorkspaceDO.run`'s `{ error }`
+ * answer for a ServiceError. Durable Object RPC promises reject "remotely", and
+ * `expect(...).rejects` leaves an unhandled copy behind, so catch explicitly.
  */
 export async function errorOf(fn: () => Promise<unknown>): Promise<string | null> {
   try {
-    await fn();
+    const result = await fn();
+    if (typeof result === "object" && result !== null && "error" in result)
+      return (result as { error: { message: string } }).error.message;
     return null;
   } catch (e) {
     return (e as Error).message;

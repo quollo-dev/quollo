@@ -9,15 +9,16 @@
     "deploy": "vite build && wrangler deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "types": "wrangler types",
+    "types": "wrangler types --env-file .dev.vars.example",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@tanstack/db": "1.0.0-rc.1.7",
     "@tanstack/react-db": "1.0.0-rc.1.7",
     "@tanstack/react-router": "^1.171.0",
-    "agents": "0.35.1",
+    "agents": "0.35.0",
     "cmdk": "^1.1.1",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",

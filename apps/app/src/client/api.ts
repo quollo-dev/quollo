@@ -114,6 +114,9 @@ export const api = {
     meListeners.add(fn);
     return () => void meListeners.delete(fn);
   },
+  /** Sign-in options. Works signed out. */
+  authProviders: () =>
+    request<{ github: boolean; google: boolean; devLogin: boolean }>("/api/auth/providers"),
   devLogin: (name: string) =>
     resetMe(request("/api/dev-login", { method: "POST", body: JSON.stringify({ name }) })),
   /** Also forgets every locally cached workspace, so a shared computer keeps no data. */

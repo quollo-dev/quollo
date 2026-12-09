@@ -46,6 +46,13 @@ const relationArgs = {
 
 class ToolError extends Error {}
 
+/** `WorkspaceDO.run`'s answer for an expected failure (forbidden, not found, invalid…). */
+const isServiceFailure = (v: unknown): v is { error: { message: string } } =>
+  typeof v === "object" &&
+  v !== null &&
+  "error" in v &&
+  typeof (v as { error: { message?: unknown } }).error?.message === "string";
+
 async function resolveAssignee(
   run: <T>(op: WorkspaceOp) => Promise<T>,
   me: string,
@@ -161,7 +168,12 @@ function createServer(env: Env, userId: string) {
     const stub = await getAgentByName(env.Workspace, ws.workspaceId);
     return {
       actor,
-      run: <T>(op: WorkspaceOp) => stub.run(actor, op) as Promise<T>,
+      run: async <T>(op: WorkspaceOp): Promise<T> => {
+        // The RPC stub types `run` loosely; the call is a promise at runtime.
+        const result: unknown = await Promise.resolve(stub.run(actor, op));
+        if (isServiceFailure(result)) throw new ToolError(result.error.message);
+        return result as T;
+      },
     };
   }
 
@@ -195,7 +207,10 @@ function createServer(env: Env, userId: string) {
             structuredContent: result,
           };
         } catch (e) {
-          return { isError: true, content: [{ type: "text", text: (e as Error).message }] };
+          // Our own errors are meant for the agent; anything else may carry internals.
+          if (!(e instanceof ToolError)) console.error(`MCP tool ${name} failed`, e);
+          const text = e instanceof ToolError ? e.message : "Internal error";
+          return { isError: true, content: [{ type: "text", text }] };
         }
       }) as unknown as ToolCallback<I>,
     );

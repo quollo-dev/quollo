@@ -15,16 +15,24 @@ export async function getUser(db: D1Database, userId: string): Promise<DirUser |
 export async function upsertUser(
   db: D1Database,
   u: { provider: string; subject: string; name: string; avatarUrl: string | null },
-): Promise<DirUser> {
+): Promise<DirUser & { sessionVersion: number }> {
   const row = await db
     .prepare(
       `INSERT INTO users (id, provider, subject, name, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (provider, subject) DO UPDATE SET name = excluded.name, avatar_url = excluded.avatar_url
-       RETURNING id, name, avatar_url AS avatarUrl`,
+       RETURNING id, name, avatar_url AS avatarUrl, session_version AS sessionVersion`,
     )
     .bind(crypto.randomUUID(), u.provider, u.subject, u.name, u.avatarUrl, Date.now())
-    .first<DirUser>();
+    .first<DirUser & { sessionVersion: number }>();
   return row!;
+}
+
+/** Ends every session `userId` has: their cookies carry the old version from now on. */
+export async function bumpSessionVersion(db: D1Database, userId: string): Promise<void> {
+  await db
+    .prepare("UPDATE users SET session_version = session_version + 1 WHERE id = ?")
+    .bind(userId)
+    .run();
 }
 
 export async function listMemberships(db: D1Database, userId: string): Promise<DirMembership[]> {

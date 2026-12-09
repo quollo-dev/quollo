@@ -1,11 +1,52 @@
 /**
- * Signed session cookie: `<userId>.<expiresAtMs>.<hmac>`. Stateless, no session table.
- * The real login (GitHub/Google via the OAuth Worker) will mint the same cookie.
+ * Signed session cookie: `<userId>.<sessionVersion>.<expiresAtMs>.<hmac>`. Stateless apart from
+ * the user's `session_version`: logout bumps it, which ends every session that user has open.
  */
-export const SESSION_COOKIE = "quollo_session";
+const SESSION_COOKIE = "quollo_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const enc = new TextEncoder();
+
+/**
+ * Over https a cookie gets the `__Host-` prefix: the browser then insists on `Secure`, `Path=/` and
+ * no `Domain`, so a sibling subdomain can neither set nor overwrite it. Plain http (local
+ * development) keeps the bare name, since browsers differ on `Secure` cookies for http://localhost.
+ */
+export function cookieName(base: string, secure: boolean): string {
+  return secure ? `__Host-${base}` : base;
+}
+
+export function isSecure(request: Request): boolean {
+  return new URL(request.url).protocol === "https:";
+}
+
+export function cookieValue(request: Request, name: string): string | null {
+  return (
+    (request.headers.get("cookie") ?? "")
+      .split(/;\s*/)
+      .find((c) => c.startsWith(`${name}=`))
+      ?.slice(name.length + 1) ?? null
+  );
+}
+
+/** `Set-Cookie` value for a host-only, HttpOnly, SameSite=Lax cookie on `/`. */
+export function setCookie(
+  base: string,
+  value: string,
+  maxAgeSeconds: number,
+  secure: boolean,
+): string {
+  return [
+    `${cookieName(base, secure)}=${value}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${maxAgeSeconds}`,
+    secure ? "Secure" : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
 
 async function hmac(secret: string, data: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -31,39 +72,51 @@ function timingSafeEqual(a: string, b: string): boolean {
 
 export async function createSessionCookie(
   secret: string,
-  userId: string,
+  user: { id: string; sessionVersion: number },
   secure: boolean,
 ): Promise<string> {
   const expires = Date.now() + SESSION_TTL_MS;
-  const payload = `${userId}.${expires}`;
+  const payload = `${user.id}.${user.sessionVersion}.${expires}`;
   const value = `${payload}.${await hmac(secret, payload)}`;
-  return [
-    `${SESSION_COOKIE}=${value}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${SESSION_TTL_MS / 1000}`,
-    secure ? "Secure" : "",
-  ]
-    .filter(Boolean)
-    .join("; ");
+  return setCookie(SESSION_COOKIE, value, SESSION_TTL_MS / 1000, secure);
 }
 
-export function clearSessionCookie(): string {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+export function clearSessionCookie(secure: boolean): string {
+  return setCookie(SESSION_COOKIE, "", 0, secure);
 }
 
-/** Returns the user id from a valid, unexpired session cookie, else null. */
-export async function readSession(secret: string, request: Request): Promise<string | null> {
-  const cookie = request.headers.get("cookie") ?? "";
-  const raw = cookie
-    .split(/;\s*/)
-    .find((c) => c.startsWith(`${SESSION_COOKIE}=`))
-    ?.slice(SESSION_COOKIE.length + 1);
+/**
+ * The user id from a valid, unexpired session cookie whose version is still the user's current
+ * one (so not signed out since, and the account still exists); else null.
+ */
+export async function readSession(
+  secret: string,
+  request: Request,
+  db: D1Database,
+): Promise<string | null> {
+  const raw = cookieValue(request, cookieName(SESSION_COOKIE, isSecure(request)));
   if (!raw) return null;
-  const [userId, expires, sig] = raw.split(".");
-  if (!userId || !expires || !sig) return null;
-  if (Number(expires) < Date.now()) return null;
-  const expected = await hmac(secret, `${userId}.${expires}`);
-  return timingSafeEqual(sig, expected) ? userId : null;
+  const [userId, version, expires, sig, ...rest] = raw.split(".");
+  if (!userId || !version || !expires || !sig || rest.length > 0) return null;
+  const expiresAt = Number(expires);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return null;
+  const expected = await hmac(secret, `${userId}.${version}.${expires}`);
+  if (!timingSafeEqual(sig, expected)) return null;
+  const row = await db
+    .prepare("SELECT session_version AS v FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ v: number }>();
+  return row && String(row.v) === version ? userId : null;
+}
+
+/**
+ * CSRF / cross-site WebSocket check for cookie-authenticated requests: refuses anything a browser
+ * marks as coming from another origin (`Sec-Fetch-Site`, else `Origin`). Requests with neither
+ * header aren't from a browser, so they can't ride on a victim's cookie.
+ */
+export function isSameOrigin(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") return false;
+  const origin = request.headers.get("origin");
+  return !origin || origin === new URL(request.url).origin;
 }

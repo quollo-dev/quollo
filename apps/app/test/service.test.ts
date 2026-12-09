@@ -373,7 +373,11 @@ describe("labels", () => {
       ).issue;
     expect((await update([ui.id, bug.id])).labelIds).toEqual([bug.id, ui.id]);
     expect((await update([])).labelIds).toEqual([]);
-    expect(await errorOf(() => update(["nope"]))).toMatch(/Label nope not found/);
+    expect(
+      await errorOf(() =>
+        stub.run(admin, { op: "updateIssue", input: { id: issue.id, labelIds: ["nope"] } }),
+      ),
+    ).toMatch(/Label nope not found/);
   });
 
   it("only admins rename or delete labels; deleting removes it from issues", async () => {

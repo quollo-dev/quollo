@@ -1,10 +1,25 @@
-import { routeAgentRequest } from "agents";
+import { getAgentByName, routeAgentRequest } from "agents";
 import { Hono } from "hono";
 import { z } from "zod";
 import { ACTOR_HEADER, encodeActor } from "./actor";
-import { clearSessionCookie, createSessionCookie, readSession } from "./auth";
-import { createWorkspace, getUser, listMemberships, resolveActor, upsertUser } from "./directory";
-import { handleMcp } from "./mcp";
+import {
+  clearSessionCookie,
+  createSessionCookie,
+  isSameOrigin,
+  isSecure,
+  readSession,
+} from "./auth";
+import {
+  bumpSessionVersion,
+  createWorkspace,
+  getUser,
+  listMemberships,
+  resolveActor,
+  upsertUser,
+} from "./directory";
+import { clientIp, limited } from "./limits";
+import { enabledProviders, loginRoutes } from "./login";
+import { handleOAuth } from "./oauth";
 
 export { WorkspaceDO } from "./workspace";
 
@@ -12,15 +27,45 @@ type AppEnv = { Bindings: Env; Variables: { userId: string } };
 
 const api = new Hono<AppEnv>().basePath("/api");
 
-const devLoginEnabled = (env: Env) => env.DEV_LOGIN === "true";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Dev login lets anyone sign in as anyone, so besides the flag it needs a loopback origin (or the
+ * reserved `.test` TLD the tests use): a deployment can't turn it on by a stray variable.
+ */
+export function devLoginEnabled(env: Pick<Env, "DEV_LOGIN" | "PUBLIC_ORIGIN">): boolean {
+  if (env.DEV_LOGIN !== "true") return false;
+  try {
+    const { hostname } = new URL(env.PUBLIC_ORIGIN);
+    return LOOPBACK_HOSTS.has(hostname) || hostname.endsWith(".test");
+  } catch {
+    return false;
+  }
+}
 const secret = (env: Env) => {
   if (!env.SESSION_SECRET) throw new Error("SESSION_SECRET is not set");
   return env.SESSION_SECRET;
 };
 
-/** Dev-only login: creates (or reuses) a user by name. Replaced by GitHub/Google OAuth in the next milestone. */
+const login = loginRoutes(secret);
+
+// Cookie-authenticated writes must come from our own pages.
+api.use("*", async (c, next) => {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && !isSameOrigin(c.req.raw))
+    return c.json({ error: "cross-origin request" }, 403);
+  await next();
+});
+
+/** Which sign-in options the login page should offer. Public. */
+api.get("/auth/providers", (c) =>
+  c.json({ ...enabledProviders(c.env), devLogin: devLoginEnabled(c.env) }),
+);
+
+/** Dev-only login (local development and tests): creates (or reuses) a user by name. */
 api.post("/dev-login", async (c) => {
   if (!devLoginEnabled(c.env)) return c.json({ error: "dev login disabled" }, 404);
+  const tooMany = await limited(c.env.AUTH_LIMITER, clientIp(c.req.raw));
+  if (tooMany) return tooMany;
   const body = z
     .object({ name: z.string().trim().min(1).max(60) })
     .safeParse(await c.req.json().catch(() => ({})));
@@ -31,19 +76,34 @@ api.post("/dev-login", async (c) => {
     name: body.data.name,
     avatarUrl: null,
   });
-  const secure = new URL(c.req.url).protocol === "https:";
-  c.header("Set-Cookie", await createSessionCookie(secret(c.env), user.id, secure));
-  return c.json({ user });
+  c.header("Set-Cookie", await createSessionCookie(secret(c.env), user, isSecure(c.req.raw)));
+  return c.json({ user: { id: user.id, name: user.name, avatarUrl: user.avatarUrl } });
 });
 
-api.post("/logout", (c) => {
-  c.header("Set-Cookie", clearSessionCookie());
+/** Signs the user out everywhere: every session cookie they hold stops working. */
+api.post("/logout", async (c) => {
+  c.header("Set-Cookie", clearSessionCookie(isSecure(c.req.raw)));
+  const userId = await readSession(secret(c.env), c.req.raw, c.env.DIRECTORY);
+  if (!userId) return c.json({ ok: true });
+  await bumpSessionVersion(c.env.DIRECTORY, userId);
+  // Open sockets were authorized at connect time: make them reconnect, which now fails.
+  const memberships = await listMemberships(c.env.DIRECTORY, userId);
+  // Best effort: the sessions already ended above, so one unreachable workspace mustn't fail logout.
+  const closed = await Promise.allSettled(
+    memberships.map(async (m) =>
+      (await getAgentByName(c.env.Workspace, m.workspaceId)).reauthorize(userId),
+    ),
+  );
+  for (const r of closed)
+    if (r.status === "rejected") console.error("logout: closing sockets failed", r.reason);
   return c.json({ ok: true });
 });
 
 api.use("*", async (c, next) => {
-  const userId = await readSession(secret(c.env), c.req.raw);
+  const userId = await readSession(secret(c.env), c.req.raw, c.env.DIRECTORY);
   if (!userId) return c.json({ error: "unauthenticated" }, 401);
+  const tooMany = await limited(c.env.API_LIMITER, `user:${userId}`);
+  if (tooMany) return tooMany;
   c.set("userId", userId);
   await next();
 });
@@ -66,6 +126,8 @@ api.post("/workspaces", async (c) => {
     })
     .safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "invalid" }, 400);
+  const tooMany = await limited(c.env.CREATE_LIMITER, `user:${c.var.userId}`);
+  if (tooMany) return tooMany;
   try {
     return c.json(await createWorkspace(c.env.DIRECTORY, c.var.userId, body.data));
   } catch (e) {
@@ -78,31 +140,20 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    if (url.pathname === "/mcp") {
-      // Scaffold auth: a static dev bearer token acting as the dev user named by MCP_DEV_USER (default "dev").
-      const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-      if (!env.MCP_DEV_TOKEN || token !== env.MCP_DEV_TOKEN) {
-        return new Response("Unauthorized", {
-          status: 401,
-          headers: { "WWW-Authenticate": "Bearer" },
-        });
-      }
-      const devName = env.MCP_DEV_USER || "dev";
-      const user = await upsertUser(env.DIRECTORY, {
-        provider: "dev",
-        subject: devName.toLowerCase(),
-        name: devName,
-        avatarUrl: null,
-      });
-      return handleMcp(request, env, ctx, user.id);
+    const oauth = await handleOAuth(request, env, ctx, () => secret(env));
+    if (oauth) return oauth;
+    if (url.pathname.startsWith("/auth/")) {
+      const tooMany = await limited(env.AUTH_LIMITER, clientIp(request));
+      return tooMany ?? login.fetch(request, env, ctx);
     }
-
     if (url.pathname.startsWith("/api/")) return api.fetch(request, env, ctx);
 
     // Workspace Durable Objects: authenticate, check membership, forward the actor.
     const guard = async (req: Request, route: { className: string; name: string }) => {
       if (route.className !== "Workspace") return new Response("Not found", { status: 404 });
-      const userId = await readSession(secret(env), req);
+      // Cross-site WebSocket hijacking: the handshake carries cookies but no CORS check.
+      if (!isSameOrigin(req)) return new Response("Forbidden", { status: 403 });
+      const userId = await readSession(secret(env), req, env.DIRECTORY);
       if (!userId) return new Response("Unauthorized", { status: 401 });
       const actor = await resolveActor(env.DIRECTORY, userId, route.name);
       if (!actor) return new Response("Forbidden", { status: 403 });

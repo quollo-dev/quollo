@@ -4,6 +4,7 @@ CREATE TABLE users (
   subject TEXT NOT NULL,
   name TEXT NOT NULL,
   avatar_url TEXT,
+  session_version INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   UNIQUE (provider, subject)
 );

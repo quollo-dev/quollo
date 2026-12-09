@@ -1,5 +1,5 @@
 import { SELF, env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   type ChangeMessage,
   CLOSE_REAUTHENTICATE,
@@ -8,20 +8,190 @@ import {
   MAX_CONNECTION_AGE_MS,
 } from "../src/shared/model";
 import { isExpired } from "../src/worker/workspace";
-import { createWorkspace, upsertUser } from "../src/worker/directory";
+import { createWorkspace } from "../src/worker/directory";
 import { uniqueName } from "./helpers";
 
 async function devLogin(name: string) {
   const res = await SELF.fetch("https://quollo.test/api/dev-login", {
     method: "POST",
     body: JSON.stringify({ name }),
-    headers: { "content-type": "application/json" },
+    // Each sign-in from its own address, so the per-IP sign-in limit never trips across tests.
+    headers: { "content-type": "application/json", "cf-connecting-ip": uniqueName("ip") },
   });
   expect(res.status).toBe(200);
   const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
   const { user } = await res.json<{ user: { id: string } }>();
   return { cookie, userId: user.id };
 }
+
+const ORIGIN = "https://quollo.test";
+const REDIRECT = "http://localhost:9/cb";
+
+function b64url(bytes: Uint8Array) {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+const cookiesOf = (res: Response) => res.headers.getSetCookie().map((c) => c.split(";")[0]!);
+
+/** Registers a public MCP client and opens its consent page as the signed-in user. */
+async function startAuthorization(cookie: string, scope = "mcp") {
+  const reg = await SELF.fetch(`${ORIGIN}/oauth/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_name: "Test agent",
+      redirect_uris: [REDIRECT],
+      token_endpoint_auth_method: "none",
+    }),
+  });
+  expect(reg.status).toBe(201);
+  const { client_id } = await reg.json<{ client_id: string }>();
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
+  );
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id,
+    redirect_uri: REDIRECT,
+    scope,
+    state: "xyz",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    resource: `${ORIGIN}/mcp`,
+  });
+  const page = await SELF.fetch(`${ORIGIN}/authorize?${query}`, {
+    headers: { cookie },
+    redirect: "manual",
+  });
+  return { client_id, verifier, query, page };
+}
+
+/** Answers a consent page; returns the redirect back to the client. */
+async function decide(cookie: string, page: Response, decision: "approve" | "deny"): Promise<URL> {
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  const handle = /name="handle" value="([^"]+)"/.exec(html)![1]!;
+  const user = /name="user" value="([^"]+)"/.exec(html)![1]!;
+  const res = await SELF.fetch(`${ORIGIN}/authorize`, {
+    method: "POST",
+    headers: { cookie: [cookie, ...cookiesOf(page)].join("; ") },
+    body: new URLSearchParams({ handle, user, decision }),
+    redirect: "manual",
+  });
+  expect(res.status).toBe(302);
+  return new URL(res.headers.get("location")!);
+}
+
+/** The full MCP sign-in a client does: register, consent as `cookie`'s user, exchange the code. */
+async function mcpToken(cookie: string, scope = "mcp"): Promise<string> {
+  const { client_id, verifier, page } = await startAuthorization(cookie, scope);
+  const back = await decide(cookie, page, "approve");
+  expect(back.searchParams.get("state")).toBe("xyz");
+  const res = await SELF.fetch(`${ORIGIN}/oauth/token`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: back.searchParams.get("code")!,
+      redirect_uri: REDIRECT,
+      client_id,
+      code_verifier: verifier,
+      resource: `${ORIGIN}/mcp`,
+    }),
+  });
+  expect(res.status).toBe(200);
+  return (await res.json<{ access_token: string }>()).access_token;
+}
+
+describe("sign-in", () => {
+  it("lists the configured providers without a session", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/api/auth/providers`);
+    expect(await res.json()).toEqual({ github: true, google: false, devLogin: true });
+  });
+
+  it("starts GitHub sign-in with PKCE and a state cookie", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/auth/github?next=/acme`, { redirect: "manual" });
+    expect(res.status).toBe(302);
+    const target = new URL(res.headers.get("location")!);
+    expect(target.origin + target.pathname).toBe("https://github.com/login/oauth/authorize");
+    expect(target.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(target.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/auth/github/callback`);
+    const cookie = res.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^__Host-quollo_login_github=/);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("Path=/;");
+    expect(cookie).not.toContain("Domain");
+  });
+
+  it("refuses unconfigured providers and a callback without its state cookie", async () => {
+    expect((await SELF.fetch(`${ORIGIN}/auth/google`, { redirect: "manual" })).status).toBe(404);
+    const start = await SELF.fetch(`${ORIGIN}/auth/github`, { redirect: "manual" });
+    const state = new URL(start.headers.get("location")!).searchParams.get("state");
+    const noCookie = await SELF.fetch(`${ORIGIN}/auth/github/callback?code=c&state=${state}`, {
+      redirect: "manual",
+    });
+    expect(noCookie.status).toBe(400);
+    const wrongState = await SELF.fetch(`${ORIGIN}/auth/github/callback?code=c&state=other`, {
+      headers: { cookie: cookiesOf(start).join("; ") },
+      redirect: "manual",
+    });
+    expect(wrongState.status).toBe(400);
+  });
+
+  it("only returns to same-origin paths", async () => {
+    const { safeNext } = await import("../src/worker/login");
+    expect(safeNext("/authorize?x=1")).toBe("/authorize?x=1");
+    expect(safeNext("//evil.com")).toBe("/");
+    expect(safeNext("/\\evil.com")).toBe("/");
+    expect(safeNext("https://evil.com")).toBe("/");
+    expect(safeNext("/\t/evil.com")).toBe("/");
+    expect(safeNext("/.//evil.com")).toBe("/");
+    expect(safeNext(undefined)).toBe("/");
+  });
+});
+
+describe("MCP authorization", () => {
+  it("sends signed-out users to sign in, then back to the consent page", async () => {
+    const { page, query } = await startAuthorization("");
+    expect(page.status).toBe(302);
+    const to = new URL(page.headers.get("location")!);
+    expect(to.pathname).toBe("/");
+    expect(to.searchParams.get("next")).toBe(`/authorize?${query}`);
+  });
+
+  it("shows who is asking and where access goes, escaped", async () => {
+    const user = await devLogin(uniqueName("consent"));
+    const { page } = await startAuthorization(user.cookie);
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    const html = await page.clone().text();
+    expect(html).toContain("Test agent");
+    expect(html).toContain("localhost");
+    expect(html).toContain("not verified");
+  });
+
+  it("returns access_denied when the user denies", async () => {
+    const user = await devLogin(uniqueName("deny"));
+    const { page } = await startAuthorization(user.cookie);
+    const back = await decide(user.cookie, page, "deny");
+    expect(back.searchParams.get("error")).toBe("access_denied");
+    expect(back.searchParams.get("state")).toBe("xyz");
+  });
+
+  it("challenges /mcp without a token, pointing at the resource metadata", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/mcp`, { method: "POST", body: "{}" });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("resource_metadata=");
+    const meta = await SELF.fetch(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`);
+    expect(await meta.json()).toMatchObject({
+      resource: `${ORIGIN}/mcp`,
+      authorization_servers: [ORIGIN],
+    });
+  });
+});
 
 describe("workspace access", () => {
   it("requires a session and membership to reach a workspace", async () => {
@@ -139,6 +309,169 @@ describe("workspace access", () => {
   });
 });
 
+describe("hardening", () => {
+  /** Opens a workspace socket for `cookie`, collecting every message it receives. */
+  async function openSocket(workspaceId: string, cookie: string) {
+    const res = await SELF.fetch(`${ORIGIN}/agents/workspace/${workspaceId}`, {
+      headers: { Upgrade: "websocket", cookie },
+    });
+    expect(res.status).toBe(101);
+    const socket = res.webSocket!;
+    const messages: { type: string; [k: string]: unknown }[] = [];
+    const closed = new Promise<number>((resolve) =>
+      socket.addEventListener("close", (e) => resolve(e.code)),
+    );
+    socket.addEventListener("message", (e) => messages.push(JSON.parse(e.data as string)));
+    socket.accept();
+    // An RPC round trip, so onConnect has run.
+    const id = crypto.randomUUID();
+    socket.send(JSON.stringify({ type: "rpc", id, method: "snapshot", args: [] }));
+    await expect.poll(() => messages.some((m) => m.id === id)).toBe(true);
+    return { socket, messages, closed: { promise: closed } };
+  }
+
+  async function ownedWorkspace() {
+    const owner = await devLogin(uniqueName("owner"));
+    const ws = await createWorkspace(env.DIRECTORY, owner.userId, {
+      slug: uniqueName("w"),
+      name: "W",
+    });
+    return { owner, workspaceId: ws.workspaceId };
+  }
+
+  it("sets the session cookie host-only and Secure, with the __Host- prefix", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/api/dev-login`, {
+      method: "POST",
+      body: JSON.stringify({ name: uniqueName("c") }),
+      headers: { "content-type": "application/json", "cf-connecting-ip": uniqueName("ip") },
+    });
+    const cookie = res.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^__Host-quollo_session=/);
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("Path=/;");
+    expect(cookie).not.toContain("Domain");
+  });
+
+  it("refuses cross-origin writes and WebSocket upgrades", async () => {
+    const { owner, workspaceId } = await ownedWorkspace();
+    const create = (headers: Record<string, string>) =>
+      SELF.fetch(`${ORIGIN}/api/workspaces`, {
+        method: "POST",
+        headers: { cookie: owner.cookie, "content-type": "application/json", ...headers },
+        body: JSON.stringify({ name: "X", slug: uniqueName("x") }),
+      });
+    expect((await create({ origin: "https://evil.test" })).status).toBe(403);
+    expect((await create({ "sec-fetch-site": "same-site" })).status).toBe(403);
+    expect((await create({ origin: ORIGIN, "sec-fetch-site": "same-origin" })).status).toBe(200);
+
+    const upgrade = (origin: string) =>
+      SELF.fetch(`${ORIGIN}/agents/workspace/${workspaceId}`, {
+        headers: { Upgrade: "websocket", cookie: owner.cookie, origin },
+      });
+    expect((await upgrade("https://evil.test")).status).toBe(403);
+    const ok = await upgrade(ORIGIN);
+    expect(ok.status).toBe(101);
+    ok.webSocket?.accept();
+    ok.webSocket?.close();
+  });
+
+  it("logout ends every session of the user and closes their sockets", async () => {
+    const { owner, workspaceId } = await ownedWorkspace();
+    // A second session for the same user (dev login reuses the account by name).
+    const name = await (
+      await SELF.fetch(`${ORIGIN}/api/me`, { headers: { cookie: owner.cookie } })
+    ).json<{ user: { name: string } }>();
+    const other = await devLogin(name.user.name);
+    expect(other.userId).toBe(owner.userId);
+    const open = await openSocket(workspaceId, other.cookie);
+
+    const out = await SELF.fetch(`${ORIGIN}/api/logout`, {
+      method: "POST",
+      headers: { cookie: owner.cookie },
+    });
+    expect(out.status).toBe(200);
+    expect(out.headers.get("set-cookie")).toMatch(/^__Host-quollo_session=;.*Max-Age=0/);
+    for (const cookie of [owner.cookie, other.cookie])
+      expect((await SELF.fetch(`${ORIGIN}/api/me`, { headers: { cookie } })).status).toBe(401);
+    expect(await open.closed.promise).toBe(CLOSE_REAUTHENTICATE);
+    const again = await SELF.fetch(`${ORIGIN}/agents/workspace/${workspaceId}`, {
+      headers: { Upgrade: "websocket", cookie: other.cookie },
+    });
+    expect(again.status).toBe(401);
+  });
+
+  it("rate-limits sign-ins per IP", async () => {
+    const ip = uniqueName("ip");
+    const attempt = () =>
+      SELF.fetch(`${ORIGIN}/api/dev-login`, {
+        method: "POST",
+        body: JSON.stringify({ name: uniqueName("r") }),
+        headers: { "content-type": "application/json", "cf-connecting-ip": ip },
+      });
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) statuses.push((await attempt()).status);
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true);
+    const last = await attempt();
+    expect(last.status).toBe(429);
+    expect(last.headers.get("retry-after")).toBe("60");
+  });
+
+  it("only allows dev login on a loopback or .test origin", async () => {
+    const { devLoginEnabled } = await import("../src/worker/index");
+    const on = (PUBLIC_ORIGIN: string) => devLoginEnabled({ DEV_LOGIN: "true", PUBLIC_ORIGIN });
+    expect(on("http://localhost:5173")).toBe(true);
+    expect(on("http://127.0.0.1:8787")).toBe(true);
+    expect(on("https://quollo.test")).toBe(true);
+    expect(on("https://quollo.app")).toBe(false);
+    expect(on("")).toBe(false);
+    expect(devLoginEnabled({ DEV_LOGIN: "false", PUBLIC_ORIGIN: "http://localhost" })).toBe(false);
+  });
+
+  it("ignores client writes to the agent's shared state", async () => {
+    const { owner, workspaceId } = await ownedWorkspace();
+    const writer = await openSocket(workspaceId, owner.cookie);
+    const watcher = await openSocket(workspaceId, owner.cookie);
+    writer.socket.send(JSON.stringify({ type: "cf_agent_state", state: { injected: true } }));
+    await expect
+      .poll(() => writer.messages.some((m) => m.type === "cf_agent_state_error"))
+      .toBe(true);
+    expect(watcher.messages.some((m) => JSON.stringify(m).includes("injected"))).toBe(false);
+    writer.socket.close();
+    watcher.socket.close();
+  });
+
+  it("refuses MCP tokens without the mcp scope", async () => {
+    const user = await devLogin(uniqueName("scopeless"));
+    const token = await mcpToken(user.cookie, "offline_access");
+    const res = await SELF.fetch(`${ORIGIN}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("www-authenticate")).toContain('error="insufficient_scope"');
+  });
+
+  it("grants the mcp scope to clients that request no scope", async () => {
+    const user = await devLogin(uniqueName("noscope"));
+    const token = await mcpToken(user.cookie, "");
+    const res = await SELF.fetch(`${ORIGIN}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
 describe("connection age", () => {
   it("expires connections after the max age", () => {
     const state = {
@@ -152,7 +485,15 @@ describe("connection age", () => {
 });
 
 describe("MCP", () => {
-  const mcp = (body: unknown, token = "test-mcp-token") =>
+  /** The agent signs in as a normal user, then connects an MCP client as them. */
+  let agent: { cookie: string; userId: string };
+  let agentToken: string;
+  beforeAll(async () => {
+    agent = await devLogin("agent");
+    agentToken = await mcpToken(agent.cookie);
+  });
+
+  const mcp = (body: unknown, token = agentToken) =>
     SELF.fetch("https://quollo.test/mcp", {
       method: "POST",
       headers: {
@@ -190,14 +531,9 @@ describe("MCP", () => {
     return r.structuredContent as T;
   }
 
-  /** A workspace the MCP dev user (MCP_DEV_USER=agent) belongs to, with one project. */
+  /** A workspace the agent belongs to, with one project. */
   async function agentWorkspace(projectKey: string) {
-    const agentUser = await upsertUser(env.DIRECTORY, {
-      provider: "dev",
-      subject: "agent",
-      name: "agent",
-      avatarUrl: null,
-    });
+    const agentUser = { id: agent.userId };
     const ws = await createWorkspace(env.DIRECTORY, agentUser.id, {
       slug: uniqueName("mcp"),
       name: "MCP",

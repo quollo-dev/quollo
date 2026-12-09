@@ -16,7 +16,7 @@ import {
 import migrations from "./db/migrations/migrations.js";
 import * as schema from "./db/schema";
 import { ACTOR_HEADER, decodeActor } from "./actor";
-import { type IssueFilter, WorkspaceService } from "./service/workspace-service";
+import { type IssueFilter, ServiceError, WorkspaceService } from "./service/workspace-service";
 
 type ConnState = { actor: Actor; connectedAt: number };
 
@@ -62,6 +62,14 @@ export class WorkspaceDO extends Agent<Env> {
     const db = drizzle(this.ctx.storage, { schema });
     await migrate(db, migrations);
     this.#svc = new WorkspaceService(db);
+  }
+
+  /**
+   * The agent's shared state isn't used, and clients may not write it: the SDK would otherwise
+   * store and broadcast any member's `cf_agent_state` frame, whatever their role.
+   */
+  validateStateChange(_next: unknown, source: Connection | "server"): void {
+    if (source !== "server") throw new Error("Agent state is read-only for clients");
   }
 
   /** The Worker authenticated the user and forwarded who they are; keep it on the connection. */
@@ -191,7 +199,20 @@ export class WorkspaceDO extends Agent<Env> {
     return closed;
   }
 
+  /**
+   * Runs `req` as `actor`. Expected failures (`ServiceError`: forbidden, not found, invalid…) come
+   * back as `{ error }`, since error classes don't survive RPC; anything else is a real fault.
+   */
   async run(actor: Actor, req: WorkspaceOp): Promise<unknown> {
+    try {
+      return await this.#run(actor, req);
+    } catch (e) {
+      if (e instanceof ServiceError) return { error: { code: e.code, message: e.message } };
+      throw e;
+    }
+  }
+
+  async #run(actor: Actor, req: WorkspaceOp): Promise<unknown> {
     const svc = this.#service;
     this.publish(svc.ensureMember(actor));
     switch (req.op) {

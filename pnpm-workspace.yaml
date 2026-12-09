@@ -4,3 +4,5 @@ allowBuilds:
   esbuild: true
   workerd: true
   core-js-pure: false
+# Supply-chain protection: only install versions published at least 2 days ago (minutes).
+minimumReleaseAge: 2880

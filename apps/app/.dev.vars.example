@@ -1,4 +1,10 @@
 DEV_LOGIN=true
 SESSION_SECRET=dev-only-secret-change-me
-MCP_DEV_TOKEN=dev-mcp-token
-MCP_DEV_USER=dev
+PUBLIC_ORIGIN=http://localhost:5173
+# Optional locally; sign-in buttons appear only for configured providers.
+# GitHub OAuth app callback: <PUBLIC_ORIGIN>/auth/github/callback
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+# Google OAuth client redirect URI: <PUBLIC_ORIGIN>/auth/google/callback
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
