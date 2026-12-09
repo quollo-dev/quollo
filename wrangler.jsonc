@@ -27,8 +27,9 @@
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["WorkspaceDO"] },
-    // Production was reset on 2026-12-10: deleting the old class wiped every workspace's data.
-    { "tag": "v2", "deleted_classes": ["WorkspaceDO"], "new_sqlite_classes": ["WorkspaceAgent"] },
+    // Production was reset on 2026-12-10: v2 moves the binding, v3 deletes the old class's data.
+    { "tag": "v2", "new_sqlite_classes": ["WorkspaceAgent"] },
+    { "tag": "v3", "deleted_classes": ["WorkspaceDO"] },
   ],
   "d1_databases": [
     {
