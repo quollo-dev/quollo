@@ -3,14 +3,14 @@
 The mark: a spotted-tailed quoll's head, mouth open in a snarl, in brush and
 ink: soot black (#22211D) and quoll-fur rust (#A8462C) on warm paper (#F5F3EF).
 The app's copies are in `apps/app/public/`: `mark-light.svg`, `mark-dark.svg`,
-`favicon-32.png` and `apple-touch-icon.png`.
+`favicon.svg`, `favicon-32.png` and `apple-touch-icon.png`.
 
-| File | Where it goes |
-|---|---|
-| `avatar-500.png` | The GitHub organization's or repository's picture |
-| `mark-1024.png` | Anywhere that needs the mark on paper |
+| File                        | Where it goes                                      |
+| --------------------------- | -------------------------------------------------- |
+| `avatar-500.png`            | The GitHub organization's or repository's picture  |
+| `mark-1024.png`             | Anywhere that needs the mark on paper              |
 | `mark-transparent-1024.png` | Anywhere that needs the mark on its own background |
-| `mark-tile.svg` | The mark on paper, as a vector |
+| `mark-tile.svg`             | The mark on paper, as a vector                     |
 
 ## How the mark was made
 
