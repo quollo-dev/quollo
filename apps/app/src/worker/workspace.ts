@@ -83,6 +83,11 @@ export class WorkspaceDO extends Agent<Env> {
     if (source !== "server") throw new Error("Agent state is read-only for clients");
   }
 
+  /** No sub-agents: refuse every `/sub/` hop (the Worker refuses those paths too). */
+  override async onBeforeSubAgent() {
+    return new Response("Not found", { status: 404 });
+  }
+
   /** The Worker authenticated the user and forwarded who they are; keep it on the connection. */
   onConnect(connection: Connection, ctx: ConnectionContext) {
     const actor = decodeActor(ctx.request.headers.get(ACTOR_HEADER));

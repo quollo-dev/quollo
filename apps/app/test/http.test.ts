@@ -7,6 +7,7 @@ import {
   CLOSE_TOO_MANY_CONNECTIONS,
   type Issue,
   MAX_CONNECTION_AGE_MS,
+  type Snapshot,
 } from "../src/shared/model";
 import { isExpired } from "../src/worker/workspace";
 import { createWorkspace } from "../src/worker/directory";
@@ -366,9 +367,13 @@ describe("workspace access", () => {
 
 describe("hardening", () => {
   /** Opens a workspace socket for `cookie`, collecting every message it receives. */
-  async function openSocket(workspaceId: string, cookie: string) {
+  async function openSocket(
+    workspaceId: string,
+    cookie: string,
+    headers: Record<string, string> = {},
+  ) {
     const res = await SELF.fetch(`${ORIGIN}/agents/workspace/${workspaceId}`, {
-      headers: { Upgrade: "websocket", cookie },
+      headers: { Upgrade: "websocket", cookie, ...headers },
     });
     expect(res.status).toBe(101);
     const socket = res.webSocket!;
@@ -493,6 +498,75 @@ describe("hardening", () => {
     expect(watcher.messages.some((m) => JSON.stringify(m).includes("injected"))).toBe(false);
     writer.socket.close();
     watcher.socket.close();
+  });
+
+  /** One socket RPC call; resolves with the reply frame. */
+  async function rpc(
+    s: Awaited<ReturnType<typeof openSocket>>,
+    method: string,
+    args: unknown[] = [],
+  ): Promise<{ success: boolean; result?: unknown; error?: string }> {
+    const id = crypto.randomUUID();
+    s.socket.send(JSON.stringify({ type: "rpc", id, method, args }));
+    await expect.poll(() => s.messages.some((m) => m.id === id)).toBe(true);
+    return s.messages.find((m) => m.id === id) as never;
+  }
+
+  it("refuses sub-agent routes, SDK headers and plain HTTP", async () => {
+    const { owner, workspaceId } = await ownedWorkspace();
+    const root = `${ORIGIN}/agents/workspace/${workspaceId}`;
+    const upgrade = { Upgrade: "websocket", cookie: owner.cookie };
+
+    // `/sub/` tails would open nested facets: hidden databases outside the workspace's caps.
+    for (const tail of ["/sub/workspace-d-o/f1", "/sub/workspace-d-o/f1/sub/workspace-d-o/n1"])
+      expect((await SELF.fetch(root + tail, { headers: upgrade })).status).toBe(404);
+    // Only sockets reach a workspace.
+    expect((await SELF.fetch(root, { headers: { cookie: owner.cookie } })).status).toBe(404);
+
+    // The SDK's internal routing header is dropped: the socket lands in the workspace itself.
+    const normal = await openSocket(workspaceId, owner.cookie);
+    expect((await rpc(normal, "createProject", [{ key: "REAL", name: "Real" }])).success).toBe(
+      true,
+    );
+    const routed = await openSocket(workspaceId, owner.cookie, {
+      "x-cf-agents-subagent-url": `${root}/sub/workspace-d-o/f1`,
+    });
+    const snap = await rpc(routed, "snapshot");
+    expect((snap.result as Snapshot).projects.map((p) => p.key)).toEqual(["REAL"]);
+
+    // The actor comes from the directory, never from the client.
+    const reader = await devLogin(uniqueName("reader"));
+    await env.DIRECTORY.prepare(
+      "INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES (?, ?, 'readonly', ?)",
+    )
+      .bind(reader.userId, workspaceId, Date.now())
+      .run();
+    const spoof = encodeURIComponent(
+      JSON.stringify({ userId: owner.userId, role: "admin", name: "x", avatarUrl: null }),
+    );
+    const spoofed = await openSocket(workspaceId, reader.cookie, { "x-quollo-actor": spoof });
+    const write = await rpc(spoofed, "createProject", [{ key: "SPF", name: "Spoof" }]);
+    expect(write.success).toBe(false);
+    expect(write.error).toMatch(/readonly/);
+
+    for (const s of [normal, routed, spoofed]) s.socket.close();
+  });
+
+  it("refuses sub-agent hops inside the Durable Object too", async () => {
+    const { getAgentByName } = await import("agents");
+    const stub = await getAgentByName(env.Workspace, uniqueName("ws"));
+    const res = await stub.fetch(
+      new Request(`${ORIGIN}/agents/workspace/x/sub/workspace-d-o/f1`, {
+        headers: { Upgrade: "websocket" },
+      }),
+    );
+    // The SDK upgrades a refused hop only to close it, with 4000 + the hook's status.
+    const socket = res.webSocket!;
+    const closed = new Promise<number>((resolve) =>
+      socket.addEventListener("close", (e) => resolve(e.code)),
+    );
+    socket.accept();
+    expect(await closed).toBe(4404);
   });
 
   it("refuses MCP tokens without the mcp scope", async () => {

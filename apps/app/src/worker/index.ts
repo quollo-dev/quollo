@@ -159,9 +159,13 @@ export default {
     }
     if (url.pathname.startsWith("/api/")) return api.fetch(request, env, ctx);
 
-    // Workspace Durable Objects: authenticate, check membership, forward the actor.
+    // Workspace Durable Objects: authenticate, check membership, forward the actor. Sockets only.
     const guard = async (req: Request, route: { className: string; name: string }) => {
       if (route.className !== "Workspace") return new Response("Not found", { status: 404 });
+      // Exactly the workspace: the SDK routes `/sub/{class}/{name}` tails into nested facets (hidden
+      // databases outside the workspace's caps).
+      if (new URL(req.url).pathname !== `/agents/workspace/${route.name}`)
+        return new Response("Not found", { status: 404 });
       // Cross-site WebSocket hijacking: the handshake carries cookies but no CORS check.
       if (!isSameOrigin(req)) return new Response("Forbidden", { status: 403 });
       const userId = await readSession(secret(env), req, env.DIRECTORY);
@@ -171,12 +175,19 @@ export default {
       const actor = await resolveActor(env.DIRECTORY, userId, route.name);
       if (!actor) return new Response("Forbidden", { status: 403 });
       const forwarded = new Request(req);
+      // The SDK trusts its own internal headers (`x-cf-agents-subagent-url` routes a socket into a
+      // facet without `onBeforeSubAgent`): never pass a client's copy through.
+      const internal = [...forwarded.headers.keys()].filter(
+        (k) => k.startsWith("x-cf-agents-") || k.startsWith("x-agents-"),
+      );
+      for (const k of internal) forwarded.headers.delete(k);
       forwarded.headers.set(ACTOR_HEADER, encodeActor(actor));
       return forwarded;
     };
     const routed = await routeAgentRequest(request, env, {
       onBeforeConnect: guard,
-      onBeforeRequest: guard,
+      // The app talks to workspaces over WebSocket only; plain HTTP would reach the SDK's handlers.
+      onBeforeRequest: () => new Response("Not found", { status: 404 }),
     });
     return routed ?? new Response("Not found", { status: 404 });
   },
