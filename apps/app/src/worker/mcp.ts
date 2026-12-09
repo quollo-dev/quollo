@@ -1,21 +1,26 @@
-import {
-  McpServer,
-  type CallToolResult,
-  type StandardSchemaWithJSON,
-  type ToolCallback,
-} from "@modelcontextprotocol/server";
+import { McpServer, type CallToolResult, type ToolCallback } from "@modelcontextprotocol/server";
 import { getAgentByName } from "agents";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import {
   PRIORITIES,
   STATUSES,
+  type Comment,
   type Issue,
   type Label,
   type Member,
+  type Project,
   type RelationType,
 } from "../shared/model";
 import { listMemberships, resolveActor } from "./directory";
+import {
+  type IssueDetailRow,
+  Views,
+  commentSchema,
+  issueDetailSchema,
+  issueSummarySchema,
+  searchResultSchema,
+} from "./mcp-views";
 import type { WorkspaceOp } from "./workspace";
 
 const workspaceArg = z
@@ -27,6 +32,8 @@ const assigneeArg = z
   .nullable()
   .optional()
   .describe('Assignee: "me", a member name, a user id, or null to unassign.');
+
+const issueArg = z.string().describe("Issue key, e.g. QUO-12");
 
 const relationArgs = {
   workspace: workspaceArg,
@@ -64,6 +71,25 @@ async function resolveLabels(run: <T>(op: WorkspaceOp) => Promise<T>, names: str
   return ids;
 }
 
+async function requireProject(run: <T>(op: WorkspaceOp) => Promise<T>, key: string) {
+  const projects = await run<Project[]>({ op: "listProjects" });
+  const project = projects.find((p) => p.key === key.toUpperCase());
+  if (!project)
+    throw new ToolError(`No project "${key}". Projects: ${projects.map((p) => p.key).join(", ")}`);
+  return project;
+}
+
+/** Name lookups for turning `issues` (and comments) into views. */
+async function viewsFor(run: <T>(op: WorkspaceOp) => Promise<T>, issues: Issue[]) {
+  const parentIds = [...new Set(issues.flatMap((i) => (i.parentId ? [i.parentId] : [])))];
+  const [members, labels, keys] = await Promise.all([
+    run<Member[]>({ op: "listMembers" }),
+    run<Label[]>({ op: "listLabels" }),
+    run<Record<string, string>>({ op: "issueKeys", ids: parentIds }),
+  ]);
+  return new Views(members, labels, keys);
+}
+
 /** Maps a relation phrased from `issue`'s side onto the stored direction. */
 async function relationInput(
   run: <T>(op: WorkspaceOp) => Promise<T>,
@@ -80,12 +106,44 @@ async function relationInput(
     : { fromId: issue.id, toId: other.id, type };
 }
 
+/** Server-level guidance, sent once to the client (MCP `instructions`). */
+const INSTRUCTIONS = `quolo is an issue tracker. Issues have keys like QUO-12 (project key + number); every tool accepts keys, member names and label names, never needs ids.
+Pass "workspace" (a slug) unless you belong to exactly one workspace. Start with list_projects to see projects, members and labels.
+Assignee "me" is you. Priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. Statuses: ${STATUSES.join(", ")}.`;
+
+/** Paging cursor: an offset, opaque to agents. */
+const cursorArg = z
+  .string()
+  .regex(/^\d{1,9}$/, "Pass nextCursor from a previous call")
+  .optional()
+  .describe("nextCursor from a previous call, to get the next page");
+const nextCursor = (offset: number, returned: number, total: number) =>
+  offset + returned < total ? String(offset + returned) : undefined;
+const pageSchema = { total: z.number().int(), nextCursor: z.string().optional() };
+
+const projectListSchema = z.object({
+  projects: z.array(z.object({ key: z.string(), name: z.string() })),
+  members: z.array(z.object({ name: z.string() })),
+  labels: z.array(z.object({ name: z.string(), color: z.string() })),
+});
+
+type Annotations = { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
+const READ: Annotations = { readOnlyHint: true };
+const ADD: Annotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
+
 /**
  * Builds the MCP server for one request, bound to the authenticated user.
  * Every tool goes through the workspace Durable Object, so changes broadcast live to open UIs.
  */
 function createServer(env: Env, userId: string) {
-  const server = new McpServer({ name: "quolo", version: "0.1.0" });
+  const server = new McpServer(
+    { name: "quolo", version: "0.1.0" },
+    {
+      instructions: INSTRUCTIONS,
+      // The tool list is the same for every user and only changes on deploy.
+      cacheHints: { "tools/list": { ttlMs: 60 * 60 * 1000, cacheScope: "public" } },
+    },
+  );
 
   async function workspace(slug: string | undefined) {
     const all = await listMemberships(env.DIRECTORY, userId);
@@ -107,95 +165,190 @@ function createServer(env: Env, userId: string) {
     };
   }
 
-  const tool = <S extends z.ZodObject>(
+  const tool = <I extends z.ZodObject, O extends z.ZodObject>(
     name: string,
-    description: string,
-    inputSchema: S,
-    fn: (args: z.infer<S>) => Promise<unknown>,
+    config: {
+      title: string;
+      description: string;
+      input: I;
+      output: O;
+      annotations: Annotations;
+    },
+    fn: (args: z.infer<I>) => Promise<z.infer<O>>,
   ) =>
-    server.registerTool<StandardSchemaWithJSON, S>(name, { description, inputSchema }, (async (
-      args: z.infer<S>,
-    ): Promise<CallToolResult> => {
-      try {
-        const result = await fn(args);
-        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
-      } catch (e) {
-        return { isError: true, content: [{ type: "text", text: (e as Error).message }] };
-      }
-    }) as unknown as ToolCallback<S>);
+    server.registerTool<O, I>(
+      name,
+      {
+        title: config.title,
+        description: config.description,
+        inputSchema: config.input,
+        outputSchema: config.output,
+        // Every tool only touches this workspace's own data.
+        annotations: { title: config.title, ...config.annotations, openWorldHint: false },
+      },
+      (async (args: z.infer<I>): Promise<CallToolResult> => {
+        try {
+          const result = await fn(args);
+          return {
+            // The text copy is for clients that predate structuredContent.
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            structuredContent: result,
+          };
+        } catch (e) {
+          return { isError: true, content: [{ type: "text", text: (e as Error).message }] };
+        }
+      }) as unknown as ToolCallback<I>,
+    );
 
   tool(
     "list_projects",
-    "List projects (key, name), members and labels of a workspace.",
-    z.object({ workspace: workspaceArg }),
+    {
+      title: "List projects",
+      description: "List the projects (key, name), members and labels of a workspace.",
+      input: z.object({ workspace: workspaceArg }),
+      output: projectListSchema,
+      annotations: READ,
+    },
     async (a) => {
       const { run } = await workspace(a.workspace);
       const [projects, members, labels] = await Promise.all([
-        run({ op: "listProjects" }),
-        run({ op: "listMembers" }),
-        run({ op: "listLabels" }),
+        run<Project[]>({ op: "listProjects" }),
+        run<Member[]>({ op: "listMembers" }),
+        run<Label[]>({ op: "listLabels" }),
       ]);
-      return { projects, members, labels };
+      return {
+        projects: projects.map((p) => ({ key: p.key, name: p.name })),
+        members: members.map((m) => ({ name: m.name })),
+        labels: labels.map((l) => ({ name: l.name, color: l.color })),
+      };
     },
   );
 
   tool(
     "search_issues",
-    "Find issues by full-text query and/or filters. Returns issues with keys like QUO-12.",
-    z.object({
-      workspace: workspaceArg,
-      query: z.string().optional().describe("Words to match in title or description"),
-      status: z.enum(STATUSES).optional(),
-      assignee: assigneeArg,
-      project: z.string().optional().describe("Project key, e.g. QUO"),
-      limit: z.number().int().min(1).max(200).default(50),
-    }),
+    {
+      title: "Search issues",
+      description:
+        "Find issues by full-text query and/or filters; best match first, or most recently updated " +
+        "first without a query. `total` counts every match: if it is much larger than what came " +
+        "back, narrow the filters rather than paging through everything.",
+      input: z.object({
+        workspace: workspaceArg,
+        query: z.string().optional().describe("Words to match in title or description"),
+        status: z.enum(STATUSES).optional(),
+        assignee: assigneeArg,
+        project: z.string().optional().describe("Project key, e.g. QUO"),
+        limit: z.number().int().min(1).max(200).default(50),
+        cursor: cursorArg,
+      }),
+      output: z.object({ issues: z.array(searchResultSchema), ...pageSchema }),
+      annotations: READ,
+    },
     async (a) => {
       const { run, actor } = await workspace(a.workspace);
-      const assignee = await resolveAssignee(run, actor.userId, a.assignee);
-      let issues = a.query
-        ? await run<Issue[]>({ op: "search", query: a.query, limit: 200 })
-        : await run<Issue[]>({ op: "listIssues" });
-      if (a.status) issues = issues.filter((i) => i.status === a.status);
-      if (assignee !== undefined) issues = issues.filter((i) => i.assigneeId === assignee);
-      if (a.project)
-        issues = issues.filter((i) => i.key.startsWith(`${a.project!.toUpperCase()}-`));
-      return issues.slice(0, a.limit).map(({ description, ...rest }) => ({
-        ...rest,
-        description: description.length > 300 ? `${description.slice(0, 300)}…` : description,
-      }));
+      const assigneeId = await resolveAssignee(run, actor.userId, a.assignee);
+      const projectId = a.project ? (await requireProject(run, a.project)).id : undefined;
+      const offset = Number(a.cursor ?? 0);
+      const { issues, total } = await run<{ issues: Issue[]; total: number }>({
+        op: "findIssues",
+        filter: {
+          query: a.query?.trim() || undefined,
+          status: a.status,
+          assigneeId,
+          projectId,
+          limit: a.limit,
+          offset,
+        },
+      });
+      const views = await viewsFor(run, issues);
+      return {
+        issues: issues.map((i) => views.searchResult(i)),
+        total,
+        nextCursor: nextCursor(offset, issues.length, total),
+      };
     },
   );
 
   tool(
     "get_issue",
-    "Get one issue with its labels, relations, comments and sub-issues.",
-    z.object({ workspace: workspaceArg, issue: z.string().describe("Issue key (QUO-12) or id") }),
-    async (a) => (await workspace(a.workspace)).run({ op: "getIssue", idOrKey: a.issue }),
+    {
+      title: "Get issue",
+      description:
+        "Get one issue with its full description, relations, sub-issues and its 20 newest " +
+        "comments. `commentCount` is the total: use list_comments for older ones.",
+      input: z.object({ workspace: workspaceArg, issue: issueArg }),
+      output: issueDetailSchema,
+      annotations: READ,
+    },
+    async (a) => {
+      const { run } = await workspace(a.workspace);
+      const row = await run<IssueDetailRow>({ op: "getIssue", idOrKey: a.issue });
+      const views = await viewsFor(run, [row.issue, ...row.subIssues]);
+      return views.detail(row);
+    },
+  );
+
+  tool(
+    "list_comments",
+    {
+      title: "List comments",
+      description: "Page through an issue's comments, newest first.",
+      input: z.object({
+        workspace: workspaceArg,
+        issue: issueArg,
+        limit: z.number().int().min(1).max(200).default(50),
+        cursor: cursorArg,
+      }),
+      output: z.object({ comments: z.array(commentSchema), ...pageSchema }),
+      annotations: READ,
+    },
+    async (a) => {
+      const { run } = await workspace(a.workspace);
+      const offset = Number(a.cursor ?? 0);
+      const { comments, total } = await run<{ comments: Comment[]; total: number }>({
+        op: "listComments",
+        idOrKey: a.issue,
+        limit: a.limit,
+        offset,
+      });
+      const views = await viewsFor(run, []);
+      return {
+        comments: comments.map((c) => views.comment(c)),
+        total,
+        nextCursor: nextCursor(offset, comments.length, total),
+      };
+    },
   );
 
   tool(
     "save_issue",
-    "Create an issue (omit `issue`, pass `project` and `title`) or update one (pass `issue`, and only the fields to change).",
-    z.object({
-      workspace: workspaceArg,
-      issue: z.string().optional().describe("Key or id of the issue to update; omit to create"),
-      project: z.string().optional().describe("Project key, required when creating"),
-      title: z.string().optional(),
-      description: z.string().optional().describe("Markdown"),
-      status: z.enum(STATUSES).optional(),
-      priority: z
-        .union(PRIORITIES.map((p) => z.literal(p)))
-        .optional()
-        .describe("0 none, 1 urgent, 2 high, 3 medium, 4 low"),
-      assignee: assigneeArg,
-      parent: z.string().nullable().optional().describe("Parent issue key or id, or null to clear"),
-      dueDate: z.iso.date().nullable().optional().describe("YYYY-MM-DD, or null to clear"),
-      labels: z
-        .array(z.string())
-        .optional()
-        .describe("Label names; replaces the issue's labels. Missing labels are created."),
-    }),
+    {
+      title: "Create or update issue",
+      description:
+        "Create an issue (omit `issue`, pass `project` and `title`) or update one (pass `issue`, " +
+        "and only the fields to change).",
+      input: z.object({
+        workspace: workspaceArg,
+        issue: z.string().optional().describe("Key of the issue to update; omit to create"),
+        project: z.string().optional().describe("Project key, required when creating"),
+        title: z.string().optional(),
+        description: z.string().optional().describe("Markdown"),
+        status: z.enum(STATUSES).optional(),
+        priority: z
+          .union(PRIORITIES.map((p) => z.literal(p)))
+          .optional()
+          .describe("0 none, 1 urgent, 2 high, 3 medium, 4 low"),
+        assignee: assigneeArg,
+        parent: z.string().nullable().optional().describe("Parent issue key, or null to clear"),
+        dueDate: z.iso.date().nullable().optional().describe("YYYY-MM-DD, or null to clear"),
+        labels: z
+          .array(z.string())
+          .optional()
+          .describe("Label names; replaces the issue's labels. Missing labels are created."),
+      }),
+      output: z.object({ issue: issueSummarySchema }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
     async (a) => {
       const { run, actor } = await workspace(a.workspace);
       const assigneeId = await resolveAssignee(run, actor.userId, a.assignee);
@@ -213,41 +366,57 @@ function createServer(env: Env, userId: string) {
         dueDate: a.dueDate,
         labelIds: a.labels && (await resolveLabels(run, a.labels)),
       };
+      let saved: Issue;
       if (a.issue) {
         const { issue } = await run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue });
-        return run({ op: "updateIssue", input: { id: issue.id, ...fields } });
+        ({ issue: saved } = await run<{ issue: Issue }>({
+          op: "updateIssue",
+          input: { id: issue.id, ...fields },
+        }));
+      } else {
+        if (!a.project || !a.title)
+          throw new ToolError("Creating an issue needs `project` and `title`");
+        const project = await requireProject(run, a.project);
+        ({ issue: saved } = await run<{ issue: Issue }>({
+          op: "createIssue",
+          input: { projectId: project.id, ...fields },
+        }));
       }
-      if (!a.project || !a.title)
-        throw new ToolError("Creating an issue needs `project` and `title`");
-      const projects = await run<{ id: string; key: string }[]>({ op: "listProjects" });
-      const project = projects.find((p) => p.key === a.project!.toUpperCase());
-      if (!project)
-        throw new ToolError(
-          `No project "${a.project}". Projects: ${projects.map((p) => p.key).join(", ")}`,
-        );
-      return run({ op: "createIssue", input: { projectId: project.id, ...fields } });
+      return { issue: (await viewsFor(run, [saved])).summary(saved) };
     },
   );
 
   tool(
     "add_comment",
-    "Add a markdown comment to an issue.",
-    z.object({
-      workspace: workspaceArg,
-      issue: z.string().describe("Issue key or id"),
-      body: z.string(),
-    }),
+    {
+      title: "Add comment",
+      description: "Add a markdown comment to an issue.",
+      input: z.object({ workspace: workspaceArg, issue: issueArg, body: z.string() }),
+      output: z.object({ issue: z.string(), comment: commentSchema }),
+      annotations: ADD,
+    },
     async (a) => {
       const { run } = await workspace(a.workspace);
       const { issue } = await run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue });
-      return run({ op: "addComment", input: { issueId: issue.id, body: a.body } });
+      const { comment } = await run<{ comment: Comment }>({
+        op: "addComment",
+        input: { issueId: issue.id, body: a.body },
+      });
+      return { issue: issue.key, comment: (await viewsFor(run, [])).comment(comment) };
     },
   );
 
   tool(
     "delete_issue",
-    "Permanently delete an issue with its comments, labels and relations. Sub-issues are kept and lose their parent.",
-    z.object({ workspace: workspaceArg, issue: z.string().describe("Issue key or id") }),
+    {
+      title: "Delete issue",
+      description:
+        "Permanently delete an issue with its comments, labels and relations. Sub-issues are kept " +
+        "and lose their parent.",
+      input: z.object({ workspace: workspaceArg, issue: issueArg }),
+      output: z.object({ deleted: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
     async (a) => {
       const { run } = await workspace(a.workspace);
       const { issue } = await run<{ issue: Issue }>({ op: "getIssue", idOrKey: a.issue });
@@ -256,21 +425,33 @@ function createServer(env: Env, userId: string) {
     },
   );
 
+  const relationOutput = z.object({ relation: z.string() });
+
   tool(
     "add_relation",
-    "Relate two issues, e.g. QUO-1 blocks QUO-2.",
-    z.object(relationArgs),
+    {
+      title: "Relate issues",
+      description: "Relate two issues, e.g. QUO-1 blocks QUO-2.",
+      input: z.object(relationArgs),
+      output: relationOutput,
+      annotations: ADD,
+    },
     async (a) => {
       const { run } = await workspace(a.workspace);
       await run({ op: "addRelation", input: await relationInput(run, a) });
-      return { ok: true, relation: `${a.issue} ${a.type} ${a.other}` };
+      return { relation: `${a.issue} ${a.type} ${a.other}` };
     },
   );
 
   tool(
     "remove_relation",
-    "Remove a relation between two issues.",
-    z.object(relationArgs),
+    {
+      title: "Remove relation",
+      description: "Remove a relation between two issues.",
+      input: z.object(relationArgs),
+      output: relationOutput,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
     async (a) => {
       const { run } = await workspace(a.workspace);
       const input = await relationInput(run, a);
@@ -284,7 +465,7 @@ function createServer(env: Env, userId: string) {
           input: { fromId: input.toId, toId: input.fromId, type: input.type },
         });
       }
-      return { ok: true };
+      return { relation: `removed: ${a.issue} ${a.type} ${a.other}` };
     },
   );
 

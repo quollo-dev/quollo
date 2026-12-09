@@ -88,6 +88,54 @@ describe("search", () => {
   });
 });
 
+describe("findIssues", () => {
+  it("filters in SQL and counts every match, not just the page", async () => {
+    const { stub, project, withService } = await withProject();
+    const create = (title: string, extra: Record<string, unknown> = {}) =>
+      stub.run(admin, { op: "createIssue", input: { projectId: project.id, title, ...extra } });
+    await create("Crash on login", { status: "todo", assigneeId: admin.userId });
+    await create("Crash on logout", { status: "todo" });
+    await create("Crash on save", { status: "done", assigneeId: admin.userId });
+    await create("Unrelated", { status: "todo" });
+
+    const crashes = await withService((svc) => svc.findIssues({ query: "crash", limit: 2 }));
+    expect(crashes.total).toBe(3);
+    expect(crashes.issues).toHaveLength(2);
+    const rest = await withService((svc) => svc.findIssues({ query: "crash", limit: 2, offset: 2 }));
+    expect(rest.issues).toHaveLength(1);
+
+    const mine = await withService((svc) =>
+      svc.findIssues({ query: "crash", status: "todo", assigneeId: admin.userId, limit: 10 }),
+    );
+    expect(mine.issues.map((i) => i.title)).toEqual(["Crash on login"]);
+
+    const unassigned = await withService((svc) => svc.findIssues({ assigneeId: null, status: "todo", limit: 10 }));
+    expect(unassigned.issues.map((i) => i.title).toSorted()).toEqual(["Crash on logout", "Unrelated"]);
+    expect(unassigned.total).toBe(2);
+
+    expect(await withService((svc) => svc.findIssues({ projectId: "nope", limit: 10 }))).toEqual({ issues: [], total: 0 });
+    expect(await withService((svc) => svc.findIssues({ query: "!!", limit: 10 }))).toEqual({ issues: [], total: 0 });
+  });
+});
+
+describe("commentsPage", () => {
+  it("pages comments newest first", async () => {
+    const { stub, project, withService } = await withProject();
+    const { issue } = (await stub.run(admin, {
+      op: "createIssue",
+      input: { projectId: project.id, title: "Chatty" },
+    })) as { issue: Issue };
+    for (const body of ["one", "two", "three"]) {
+      await stub.run(admin, { op: "addComment", input: { issueId: issue.id, body } });
+    }
+    const first = await withService((svc) => svc.commentsPage(issue.id, { limit: 2 }));
+    expect(first.total).toBe(3);
+    expect(first.comments.map((c) => c.body)).toEqual(["three", "two"]);
+    const second = await withService((svc) => svc.commentsPage(issue.id, { limit: 2, offset: 2 }));
+    expect(second.comments.map((c) => c.body)).toEqual(["one"]);
+  });
+});
+
 describe("change log", () => {
   it("returns ordered deltas since a version", async () => {
     const { stub, project, withService } = await withProject();
@@ -306,6 +354,9 @@ describe("role table", () => {
     relationsFor: null,
     subIssues: null,
     search: null,
+    findIssues: null,
+    commentsPage: null,
+    issueKeys: null,
     ensureMember: null,
     createProject: "admin",
     createIssue: "user",

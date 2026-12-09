@@ -16,7 +16,7 @@ import {
 import migrations from "./db/migrations/migrations.js";
 import * as schema from "./db/schema";
 import { ACTOR_HEADER, decodeActor } from "./actor";
-import { WorkspaceService } from "./service/workspace-service";
+import { type IssueFilter, WorkspaceService } from "./service/workspace-service";
 
 type ConnState = { actor: Actor; connectedAt: number };
 
@@ -32,7 +32,10 @@ export type WorkspaceOp =
   | { op: "listMembers" }
   | { op: "listIssues" }
   | { op: "search"; query: string; limit?: number }
-  | { op: "getIssue"; idOrKey: string }
+  | { op: "getIssue"; idOrKey: string; commentLimit?: number }
+  | { op: "findIssues"; filter: IssueFilter }
+  | { op: "listComments"; idOrKey: string; limit: number; offset?: number }
+  | { op: "issueKeys"; ids: string[] }
   | { op: "createIssue"; input: unknown }
   | { op: "updateIssue"; input: unknown }
   | { op: "addComment"; input: unknown }
@@ -203,6 +206,8 @@ export class WorkspaceDO extends Agent<Env> {
       case "getIssue": {
         const issue = svc.getIssue(req.idOrKey);
         const labelById = new Map(svc.listLabels().map((l) => [l.id, l]));
+        // The newest comments only (newest first): a long thread would swamp an agent's context.
+        const page = svc.commentsPage(issue.id, { limit: req.commentLimit ?? 20 });
         const relations = svc.relationsFor(issue.id).map((r) => {
           const outgoing = r.fromId === issue.id;
           const other = svc.getIssue(outgoing ? r.toId : r.fromId);
@@ -223,10 +228,20 @@ export class WorkspaceDO extends Agent<Env> {
           issue,
           labels: issue.labelIds.flatMap((id) => labelById.get(id) ?? []),
           relations,
-          comments: svc.commentsFor(issue.id),
           subIssues: svc.subIssues(issue.id),
+          comments: page.comments,
+          commentCount: page.total,
         };
       }
+      case "findIssues":
+        return svc.findIssues(req.filter);
+      case "listComments":
+        return svc.commentsPage(svc.getIssue(req.idOrKey).id, {
+          limit: req.limit,
+          offset: req.offset,
+        });
+      case "issueKeys":
+        return svc.issueKeys(req.ids);
       case "createIssue":
         return this.publishResult(svc.createIssue(actor, req.input));
       case "updateIssue":

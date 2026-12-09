@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
+import { type SQL, and, asc, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
 import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import {
   type Actor,
@@ -30,6 +30,16 @@ import {
 import * as s from "../db/schema";
 
 type DB = DrizzleSqliteDODatabase<typeof s>;
+
+/** Filters for `findIssues`. `assigneeId: null` means unassigned; `undefined` means any. */
+export type IssueFilter = {
+  query?: string;
+  status?: Status;
+  assigneeId?: string | null;
+  projectId?: string;
+  limit: number;
+  offset?: number;
+};
 
 /** How many change-log rows to keep for reconnect catch-up. Older clients reload a snapshot. */
 export const CHANGE_LOG_KEEP = 5_000;
@@ -154,6 +164,78 @@ export class WorkspaceService {
     if (ids.length === 0) return [];
     const byId = new Map(this.issueRows(inArray(s.issues.id, ids)).map((i) => [i.id, i]));
     return ids.flatMap((id) => byId.get(id) ?? []);
+  }
+
+  /**
+   * Issues matching an optional full-text `query` and filters, best match first (newest-updated
+   * first without a query). Filters run in SQL, so `total` counts every match, not just this page.
+   * `assigneeId: null` means unassigned.
+   */
+  findIssues(filter: IssueFilter): { issues: Issue[]; total: number } {
+    const where: SQL[] = [];
+    let from = sql`issues`;
+    let order = sql`issues.updated_at DESC, issues.id`;
+    if (filter.query !== undefined) {
+      const match = toFtsQuery(filter.query);
+      if (!match) return { issues: [], total: 0 };
+      from = sql`issues_fts JOIN issues ON issues.rowid = issues_fts.rowid`;
+      where.push(sql`issues_fts MATCH ${match}`);
+      order = sql`bm25(issues_fts), issues.id`;
+    }
+    if (filter.status) where.push(sql`issues.status = ${filter.status}`);
+    if (filter.assigneeId === null) where.push(sql`issues.assignee_id IS NULL`);
+    else if (filter.assigneeId !== undefined)
+      where.push(sql`issues.assignee_id = ${filter.assigneeId}`);
+    if (filter.projectId) where.push(sql`issues.project_id = ${filter.projectId}`);
+    const cond = where.length > 0 ? sql`WHERE ${sql.join(where, sql` AND `)}` : sql``;
+
+    const total =
+      this.db.get<{ total: number }>(sql`SELECT count(*) AS total FROM ${from} ${cond}`)?.total ??
+      0;
+    const ids = this.db
+      .all<{ id: string }>(
+        sql`SELECT issues.id AS id FROM ${from} ${cond} ORDER BY ${order}
+            LIMIT ${filter.limit} OFFSET ${filter.offset ?? 0}`,
+      )
+      .map((r) => r.id);
+    if (ids.length === 0) return { issues: [], total };
+    const byId = new Map(this.issueRows(inArray(s.issues.id, ids)).map((i) => [i.id, i]));
+    return { issues: ids.flatMap((id) => byId.get(id) ?? []), total };
+  }
+
+  /** One page of an issue's comments, newest first; `total` counts all of them. */
+  commentsPage(
+    issueId: string,
+    page: { limit: number; offset?: number },
+  ): { comments: Comment[]; total: number } {
+    const total =
+      this.db
+        .select({ n: sql<number>`count(*)` })
+        .from(s.comments)
+        .where(eq(s.comments.issueId, issueId))
+        .get()?.n ?? 0;
+    const comments = this.db
+      .select()
+      .from(s.comments)
+      .where(eq(s.comments.issueId, issueId))
+      // rowid breaks same-millisecond ties in insertion order.
+      .orderBy(desc(s.comments.createdAt), desc(sql`rowid`))
+      .limit(page.limit)
+      .offset(page.offset ?? 0)
+      .all();
+    return { comments, total };
+  }
+
+  /** Keys (QUO-12) of the given issue ids; ids that don't exist are left out. */
+  issueKeys(ids: string[]): Record<string, string> {
+    if (ids.length === 0) return {};
+    const rows = this.db
+      .select({ id: s.issues.id, number: s.issues.number, projectKey: s.projects.key })
+      .from(s.issues)
+      .innerJoin(s.projects, eq(s.projects.id, s.issues.projectId))
+      .where(inArray(s.issues.id, ids))
+      .all();
+    return Object.fromEntries(rows.map((r) => [r.id, issueKey(r.projectKey, r.number)]));
   }
 
   // ---------- writes ----------
