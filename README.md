@@ -2,11 +2,20 @@
 
 The no bullshit, minimal Jira/Linear replacement. Free & Hosted. https://quollo.dev
 
-- Projects, issues, subtasks, relations, labels, comments
-- List and board views, filters, full-text search
-- Live updates, no refresh
-- Read-only, user and admin roles
-- MCP server at `https://quollo.dev/mcp`, so your agents can use it too
+Just what you need to track work:
+
+- Issues with status, priority, assignee, due date, labels and subtasks
+- Comments, relations, list and board views, filters and search
+- Updates live, no refresh
+- MCP server at `https://quollo.dev/mcp` for your agents
+
+What it skips, on purpose:
+
+- No custom workflows: Backlog, Todo, In Progress, Done, Canceled. That's it.
+- No estimates, story points or sprint ceremonies
+- No email spam
+- No activity feeds or audit logs
+- No configuration screens to get lost in
 
 ## Run it locally
 
