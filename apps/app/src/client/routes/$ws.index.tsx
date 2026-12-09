@@ -18,7 +18,7 @@ import { IssueBoard, IssueList } from "../components/issue-views";
 import { LabelDot, ProjectBadge } from "../components/issue-fields";
 import { Menu } from "../components/menu";
 import { toast } from "../components/toast";
-import { Avatar, Button, Kbd, Spinner, cx } from "../components/ui";
+import { Avatar, Button, Kbd, Spinner, chord, cx } from "../components/ui";
 import { useWorkspace } from "../sync/use-workspace";
 
 const searchSchema = z.object({
@@ -234,7 +234,7 @@ function IssuesPage() {
             body={
               activeFilters.length || q
                 ? "No issues match these filters."
-                : "Create an issue with C, or open search with ⌘K."
+                : `Create an issue with C, or open search with ${chord("K")}.`
             }
           />
         ) : view === "board" ? (
@@ -419,7 +419,7 @@ function EmptyState({ title, body }: { title: string; body: string }) {
           <Kbd>C</Kbd> create
         </span>
         <span className="flex items-center gap-1">
-          <Kbd>⌘K</Kbd> search
+          <Kbd>{chord("K")}</Kbd> search
         </span>
         <span className="flex items-center gap-1">
           <Kbd>J</Kbd>

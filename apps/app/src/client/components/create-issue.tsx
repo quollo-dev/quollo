@@ -13,7 +13,7 @@ import {
   StatusMenu,
   statusesFor,
 } from "./issue-fields";
-import { Button, Kbd, cx } from "./ui";
+import { Button, Kbd, MOD, cx } from "./ui";
 
 export type CreateDefaults = {
   projectId?: string;
@@ -174,7 +174,7 @@ export function CreateIssueDialog({
           <Button type="submit" variant="primary" disabled={!title.trim()}>
             Create issue
             <span className="ml-1 flex gap-0.5 opacity-70">
-              <Kbd>⌘</Kbd>
+              <Kbd>{MOD}</Kbd>
               <Kbd>↵</Kbd>
             </span>
           </Button>

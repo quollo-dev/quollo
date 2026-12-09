@@ -18,7 +18,7 @@ import { toggleTheme, useTheme } from "../lib/theme";
 import { useConnectionStatus, useWorkspace } from "../sync/use-workspace";
 import { ProjectBadge } from "./issue-fields";
 import { Menu } from "./menu";
-import { Avatar, Kbd, cx } from "./ui";
+import { Avatar, Kbd, chord, cx } from "./ui";
 
 export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const { sync, workspace, workspaces, me, openCreate, openPalette } = useWorkspace();
@@ -130,7 +130,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
       >
         <Search className="size-3.5" />
         <span className="flex-1 text-left">Search</span>
-        <Kbd>⌘K</Kbd>
+        <Kbd>{chord("K")}</Kbd>
       </button>
 
       <div ref={listRef} className="relative flex flex-col gap-4">
@@ -189,30 +189,47 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
         </div>
       </div>
 
-      <div className="mt-auto flex items-center gap-2 px-1">
-        <Avatar name={me.name} size={22} />
-        <div className="min-w-0 flex-1 leading-tight">
+      <div className="mt-auto flex items-center gap-2.5 border-t border-line px-1 pt-3">
+        <span
+          className="relative shrink-0"
+          title={status === "online" ? "Live" : status === "offline" ? "Reconnecting…" : "Connecting…"}
+        >
+          <Avatar name={me.name} size={26} />
+          <span
+            className={cx(
+              "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-canvas",
+              status === "online"
+                ? "bg-emerald-500"
+                : status === "offline"
+                  ? "bg-red-500"
+                  : "bg-amber-500",
+            )}
+          />
+        </span>
+        <div className="min-w-0 flex-1 leading-snug">
           <div className="truncate text-[13px] font-medium">{me.name}</div>
-          <div className="flex items-center gap-1.5 text-[11px] text-faint">
-            <span
-              className={cx(
-                "size-1.5 rounded-full",
-                status === "online"
-                  ? "bg-emerald-500"
-                  : status === "offline"
-                    ? "bg-red-500"
-                    : "bg-amber-500",
-              )}
-            />
-            {status === "online" ? "Live" : status === "offline" ? "Reconnecting…" : "Connecting…"}{" "}
-            · {workspace.role}
+          <div
+            className={cx(
+              "truncate text-[11px] whitespace-nowrap",
+              status === "online"
+                ? "text-faint"
+                : status === "offline"
+                  ? "text-red-500"
+                  : "text-amber-500",
+            )}
+          >
+            {status === "online"
+              ? workspace.role.charAt(0).toUpperCase() + workspace.role.slice(1)
+              : status === "offline"
+                ? "Reconnecting…"
+                : "Connecting…"}
           </div>
         </div>
         <button
           type="button"
           title="Toggle theme"
           onClick={toggleTheme}
-          className="rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
+          className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
         >
           {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
         </button>
@@ -224,7 +241,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
             await router.invalidate();
             await navigate({ to: "/" });
           }}
-          className="rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
+          className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
         >
           <LogOut className="size-3.5" />
         </button>

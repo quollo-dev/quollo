@@ -29,7 +29,7 @@ import {
 import { Menu } from "../components/menu";
 import { Markdown } from "../components/markdown";
 import { reportFailure } from "../components/toast";
-import { Avatar, Button, Kbd, Spinner, Textarea, cx, timeAgo } from "../components/ui";
+import { Avatar, Button, Kbd, MOD, Spinner, Textarea, cx, timeAgo } from "../components/ui";
 import { useHotkey } from "../lib/hotkeys";
 import {
   addRelation,
@@ -558,7 +558,7 @@ function EditableDescription({
         }}
       />
       <p className="flex items-center gap-1 text-[11px] text-faint">
-        Markdown supported · <Kbd>⌘</Kbd>
+        Markdown supported · <Kbd>{MOD}</Kbd>
         <Kbd>↵</Kbd> to save · <Kbd>Esc</Kbd> to cancel
       </p>
     </div>

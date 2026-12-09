@@ -2,6 +2,21 @@ import type { ComponentProps, ReactNode } from "react";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
+/** The OS, for shortcut hints. Handlers accept Meta or Ctrl, so only the label differs. */
+export const platform: "mac" | "windows" | "linux" = (() => {
+  if (typeof navigator === "undefined") return "linux";
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const p = `${nav.userAgentData?.platform ?? ""} ${nav.platform ?? ""} ${nav.userAgent}`;
+  if (/Mac|iPhone|iPad|iPod/i.test(p)) return "mac";
+  if (/Win/i.test(p)) return "windows";
+  return "linux";
+})();
+
+/** The primary shortcut modifier: ⌘ on macOS, Ctrl on Windows and Linux. */
+export const MOD = platform === "mac" ? "⌘" : "Ctrl";
+/** A modifier chord as one label: "⌘K" on macOS, "Ctrl K" elsewhere. */
+export const chord = (key: string) => (platform === "mac" ? `${MOD}${key}` : `${MOD} ${key}`);
+
 type ButtonProps = ComponentProps<"button"> & {
   variant?: "primary" | "secondary" | "ghost" | "danger";
   size?: "sm" | "md";
