@@ -56,6 +56,12 @@ export type IssueFilter = {
   offset?: number;
 };
 
+/** A page of `findIssues`. `total` stops at `MAX_ISSUE_TOTAL`; `totalCapped` says it did. */
+export type IssuePage = { issues: Issue[]; total: number; totalCapped: boolean; hasMore: boolean };
+
+/** `findIssues` counts matches up to this many. */
+export const MAX_ISSUE_TOTAL = 1000;
+
 /** How many change-log rows to keep for reconnect catch-up. Older clients reload a snapshot. */
 export const CHANGE_LOG_KEEP = 5_000;
 
@@ -67,6 +73,8 @@ const MIN_PREFIX = 2;
 
 /** Issue columns without `seq`, the internal FTS key that never leaves the database. */
 const { seq: _seq, ...issueColumns } = getTableColumns(s.issues);
+/** Comment columns without `seq`, likewise internal. */
+const { seq: _cseq, ...commentColumns } = getTableColumns(s.comments);
 
 /**
  * How much one workspace may hold. Hard caps: a write that would pass one is refused, and deleting
@@ -110,6 +118,8 @@ export type ServiceOptions = {
   limits?: Limits;
   /** Bytes the workspace's SQLite database takes up (`ctx.storage.sql.databaseSize`). */
   storageBytes?: () => number;
+  /** Where `findIssues` stops counting. Tests lower it. */
+  maxTotal?: number;
 };
 
 /**
@@ -122,6 +132,7 @@ export class WorkspaceService {
   private readonly now: () => number;
   private readonly limits: Limits;
   private readonly storageBytes: () => number;
+  private readonly maxTotal: number;
   /** Size of the change log's rows, counted once and then kept up to date; undefined = unknown. */
   private logBytes: number | undefined;
 
@@ -132,6 +143,7 @@ export class WorkspaceService {
     this.now = opts.now ?? Date.now;
     this.limits = opts.limits ?? LIMITS;
     this.storageBytes = opts.storageBytes ?? (() => 0);
+    this.maxTotal = opts.maxTotal ?? MAX_ISSUE_TOTAL;
   }
 
   // ---------- reads ----------
@@ -196,10 +208,10 @@ export class WorkspaceService {
 
   commentsFor(issueId: string): Comment[] {
     return this.db
-      .select()
+      .select(commentColumns)
       .from(s.comments)
       .where(eq(s.comments.issueId, issueId))
-      .orderBy(asc(s.comments.createdAt))
+      .orderBy(asc(s.comments.createdAt), asc(s.comments.seq))
       .all();
   }
 
@@ -242,16 +254,17 @@ export class WorkspaceService {
 
   /**
    * Issues matching an optional full-text `query` and filters, best match first (newest-updated
-   * first without a query). Filters run in SQL, so `total` counts every match, not just this page.
+   * first without a query). Filters run in SQL, so `total` counts every match, not just this page,
+   * up to `MAX_ISSUE_TOTAL`.
    * `assigneeId: null` means unassigned.
    */
-  findIssues(filter: IssueFilter): { issues: Issue[]; total: number } {
+  findIssues(filter: IssueFilter): IssuePage {
     const where: SQL[] = [];
     let from = sql`issues`;
     let order = sql`issues.updated_at DESC, issues.id DESC`;
     if (filter.query !== undefined) {
       const match = toFtsQuery(filter.query);
-      if (!match) return { issues: [], total: 0 };
+      if (!match) return { issues: [], total: 0, totalCapped: false, hasMore: false };
       from = sql`issues_fts JOIN issues ON issues.seq = issues_fts.rowid`;
       where.push(sql`issues_fts MATCH ${match}`);
       order = sql`bm25(issues_fts), issues.id`;
@@ -263,18 +276,25 @@ export class WorkspaceService {
     if (filter.projectId) where.push(sql`issues.project_id = ${filter.projectId}`);
     const cond = where.length > 0 ? sql`WHERE ${sql.join(where, sql` AND `)}` : sql``;
 
-    const total =
-      this.db.get<{ total: number }>(sql`SELECT count(*) AS total FROM ${from} ${cond}`)?.total ??
-      0;
+    // Counting stops past the cap, so a broad filter costs at most that many index reads.
+    const counted =
+      this.db.get<{ n: number }>(
+        sql`SELECT count(*) AS n FROM (SELECT 1 FROM ${from} ${cond} LIMIT ${this.maxTotal + 1})`,
+      )?.n ?? 0;
+    const total = Math.min(counted, this.maxTotal);
+    const totalCapped = counted > this.maxTotal;
+    // One extra row says whether another page exists, without relying on the capped total.
     const ids = this.db
       .all<{ id: string }>(
         sql`SELECT issues.id AS id FROM ${from} ${cond} ORDER BY ${order}
-            LIMIT ${filter.limit} OFFSET ${filter.offset ?? 0}`,
+            LIMIT ${filter.limit + 1} OFFSET ${filter.offset ?? 0}`,
       )
       .map((r) => r.id);
-    if (ids.length === 0) return { issues: [], total };
+    const hasMore = ids.length > filter.limit;
+    if (hasMore) ids.pop();
+    if (ids.length === 0) return { issues: [], total, totalCapped, hasMore };
     const byId = new Map(this.issueRows(inArray(s.issues.id, ids)).map((i) => [i.id, i]));
-    return { issues: ids.flatMap((id) => byId.get(id) ?? []), total };
+    return { issues: ids.flatMap((id) => byId.get(id) ?? []), total, totalCapped, hasMore };
   }
 
   /** One page of an issue's comments, newest first; `total` counts all of them. */
@@ -289,11 +309,11 @@ export class WorkspaceService {
         .where(eq(s.comments.issueId, issueId))
         .get()?.n ?? 0;
     const comments = this.db
-      .select()
+      .select(commentColumns)
       .from(s.comments)
       .where(eq(s.comments.issueId, issueId))
-      // rowid breaks same-millisecond ties in insertion order.
-      .orderBy(desc(s.comments.createdAt), desc(sql`rowid`))
+      // seq breaks same-millisecond ties in insertion order.
+      .orderBy(desc(s.comments.createdAt), desc(s.comments.seq))
       .limit(page.limit)
       .offset(page.offset ?? 0)
       .all();
@@ -475,7 +495,11 @@ export class WorkspaceService {
   deleteComment(actor: Actor, raw: unknown): { changes: Change[] } {
     requireRole(actor, "user");
     const { id } = parse(idInput, raw);
-    const comment = this.db.select().from(s.comments).where(eq(s.comments.id, id)).get();
+    const comment = this.db
+      .select(commentColumns)
+      .from(s.comments)
+      .where(eq(s.comments.id, id))
+      .get();
     if (!comment) throw new ServiceError("not_found", `Comment ${id} not found`);
     if (comment.authorId !== actor.userId && actor.role !== "admin") {
       throw new ServiceError("forbidden", "Only the author or an admin can delete a comment");

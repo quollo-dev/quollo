@@ -8,13 +8,15 @@ CREATE TABLE `change_log` (
 );
 --> statement-breakpoint
 CREATE TABLE `comments` (
-	`id` text PRIMARY KEY NOT NULL,
+	`seq` integer PRIMARY KEY NOT NULL,
+	`id` text NOT NULL,
 	`issue_id` text NOT NULL,
 	`author_id` text NOT NULL,
 	`body` text NOT NULL,
 	`created_at` integer NOT NULL
 );
 --> statement-breakpoint
+CREATE UNIQUE INDEX `comments_id_unique` ON `comments` (`id`);--> statement-breakpoint
 CREATE INDEX `comments_issue` ON `comments` (`issue_id`,`created_at`);--> statement-breakpoint
 CREATE TABLE `issue_labels` (
 	`issue_id` text NOT NULL,
@@ -55,6 +57,8 @@ CREATE UNIQUE INDEX `issues_project_number` ON `issues` (`project_id`,`number`);
 CREATE INDEX `issues_parent` ON `issues` (`parent_id`);--> statement-breakpoint
 CREATE INDEX `issues_updated` ON `issues` (`updated_at`,`id`);--> statement-breakpoint
 CREATE INDEX `issues_assignee` ON `issues` (`assignee_id`,`updated_at`,`id`);--> statement-breakpoint
+CREATE INDEX `issues_project_updated` ON `issues` (`project_id`,`updated_at`,`id`);--> statement-breakpoint
+CREATE INDEX `issues_status_updated` ON `issues` (`status`,`updated_at`,`id`);--> statement-breakpoint
 CREATE TABLE `labels` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,

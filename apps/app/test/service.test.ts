@@ -156,10 +156,12 @@ describe("findIssues", () => {
     const crashes = await withService((svc) => svc.findIssues({ query: "crash", limit: 2 }));
     expect(crashes.total).toBe(3);
     expect(crashes.issues).toHaveLength(2);
+    expect(crashes.hasMore).toBe(true);
     const rest = await withService((svc) =>
       svc.findIssues({ query: "crash", limit: 2, offset: 2 }),
     );
     expect(rest.issues).toHaveLength(1);
+    expect(rest.hasMore).toBe(false);
 
     const mine = await withService((svc) =>
       svc.findIssues({ query: "crash", status: "todo", assigneeId: admin.userId, limit: 10 }),
@@ -178,11 +180,28 @@ describe("findIssues", () => {
     expect(await withService((svc) => svc.findIssues({ projectId: "nope", limit: 10 }))).toEqual({
       issues: [],
       total: 0,
+      totalCapped: false,
+      hasMore: false,
     });
     expect(await withService((svc) => svc.findIssues({ query: "!!", limit: 10 }))).toEqual({
       issues: [],
       total: 0,
+      totalCapped: false,
+      hasMore: false,
     });
+  });
+
+  it("stops counting past the cap, and still pages", async () => {
+    const { stub, project, withService } = await withProject();
+    for (const title of ["One", "Two", "Three", "Four"]) {
+      await stub.run(admin, { op: "createIssue", input: { projectId: project.id, title } });
+    }
+    const capped = { maxTotal: 2 };
+    const first = await withService((svc) => svc.findIssues({ limit: 1 }), capped);
+    expect(first).toMatchObject({ total: 2, totalCapped: true, hasMore: true });
+    const last = await withService((svc) => svc.findIssues({ limit: 1, offset: 3 }), capped);
+    expect(last).toMatchObject({ total: 2, totalCapped: true, hasMore: false });
+    expect(last.issues).toHaveLength(1);
   });
 });
 
@@ -223,9 +242,23 @@ describe("change log", () => {
     const { stub, project, withService } = await withProject();
     const since = await withService((svc) => svc.version());
     const issue = await newIssue(stub, project, "Private key");
+    const { comment } = (await stub.run(admin, {
+      op: "addComment",
+      input: { issueId: issue.id, body: "hi" },
+    })) as { comment: Comment };
     const changes = await withService((svc) => svc.changesSince(since));
     const snap = await withService((svc) => svc.snapshot());
-    for (const row of [issue, snap.issues[0], changes?.[0]?.row]) {
+    const listed = await withService((svc) => svc.commentsFor(issue.id));
+    const paged = await withService((svc) => svc.commentsPage(issue.id, { limit: 5 }));
+    expect(comment).not.toHaveProperty("seq");
+    for (const row of [
+      issue,
+      snap.issues[0],
+      changes?.[0]?.row,
+      changes?.at(-1)?.row,
+      listed[0],
+      paged.comments[0],
+    ]) {
       expect(row).toBeDefined();
       expect(row).not.toHaveProperty("seq");
     }
@@ -576,13 +609,29 @@ describe("query plans", () => {
   // Each mirrors a query in workspace-service.ts; keep them in step.
   const hot: Record<string, string> = {
     commentsPage:
-      "SELECT * FROM comments WHERE issue_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20",
+      "SELECT * FROM comments WHERE issue_id = ? ORDER BY created_at DESC, seq DESC LIMIT 20",
+    commentsAll: "SELECT * FROM comments WHERE issue_id = ? ORDER BY created_at, seq",
     commentCount: "SELECT count(*) FROM comments WHERE issue_id = ?",
     deleteLabel: "SELECT issue_id FROM issue_labels WHERE label_id = ?",
     findIssues:
       "SELECT issues.id FROM issues ORDER BY issues.updated_at DESC, issues.id DESC LIMIT 50",
     findIssuesByAssignee:
       "SELECT issues.id FROM issues WHERE issues.assignee_id = ? ORDER BY issues.updated_at DESC, issues.id DESC LIMIT 50",
+    findIssuesByProject:
+      "SELECT issues.id FROM issues WHERE issues.project_id = ? ORDER BY issues.updated_at DESC, issues.id DESC LIMIT 50",
+    findIssuesByStatus:
+      "SELECT issues.id FROM issues WHERE issues.status = ? ORDER BY issues.updated_at DESC, issues.id DESC LIMIT 50",
+    findIssuesCount:
+      "SELECT count(*) FROM (SELECT 1 FROM issues WHERE issues.project_id = ? LIMIT 1001)",
+    issueByKey:
+      "SELECT issues.id FROM issues JOIN projects ON projects.id = issues.project_id WHERE projects.key = ? AND issues.number = 1",
+    projectIssues: "SELECT id FROM issues WHERE project_id = ?",
+    relations: "SELECT * FROM issue_relations WHERE from_id = ? OR to_id = ?",
+    issueLabels: `SELECT issue_labels.issue_id, issue_labels.label_id FROM issue_labels
+        JOIN labels ON labels.id = issue_labels.label_id
+        JOIN issues ON issues.id = issue_labels.issue_id
+        JOIN projects ON projects.id = issues.project_id
+        WHERE issues.id IN (?, ?) ORDER BY lower(labels.name)`,
     labelByName: "SELECT * FROM labels WHERE lower(name) = lower(?)",
     issueById: "SELECT * FROM issues WHERE id = ?",
     subIssueCount: "SELECT count(*) FROM issues WHERE parent_id = ?",
@@ -594,7 +643,9 @@ describe("query plans", () => {
       ) SELECT max(depth) AS h FROM sub`,
   };
 
-  it.each(Object.entries(hot))("%s uses an index and needs no sort", async (_name, query) => {
+  const sortsSmallResult = new Set(["issueLabels"]);
+
+  it.each(Object.entries(hot))("%s uses an index and needs no sort", async (name, query) => {
     const { rawSql } = await workspace();
     const params = Array.from({ length: query.split("?").length - 1 }, () => "x");
     const plan = (await rawSql(`EXPLAIN QUERY PLAN ${query}`, ...params))
@@ -602,8 +653,9 @@ describe("query plans", () => {
       .join("\n");
     // A SCAN of a table (not of an index or the CTE) reads every row.
     expect(plan).not.toMatch(
-      /SCAN (issues|issue_labels|labels|comments)(?! USING (COVERING )?INDEX)/,
+      /SCAN (issues|issue_labels|issue_relations|labels|comments|projects)(?! USING (COVERING )?INDEX)/,
     );
-    expect(plan).not.toMatch(/TEMP B-TREE/);
+    // The label join may sort: only the few label rows of the issues it was given.
+    expect(plan).not.toMatch(sortsSmallResult.has(name) ? /SCAN/ : /TEMP B-TREE/);
   });
 });

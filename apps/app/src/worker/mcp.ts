@@ -25,7 +25,7 @@ import {
   issueSummarySchema,
   searchResultSchema,
 } from "./mcp-views";
-import { MAX_QUERY_LENGTH } from "./service/workspace-service";
+import { type IssuePage, MAX_QUERY_LENGTH } from "./service/workspace-service";
 import type { WorkspaceOp } from "./workspace";
 
 const workspaceArg = z
@@ -250,8 +250,9 @@ function createServer(env: Env, userId: string) {
       title: "Search issues",
       description:
         "Find issues by full-text query and/or filters; best match first, or most recently updated " +
-        "first without a query. `total` counts every match: if it is much larger than what came " +
-        "back, narrow the filters rather than paging through everything.",
+        "first without a query. `total` counts every match up to 1000 (`totalCapped` means 1000+): " +
+        "if it is much larger than what came back, narrow the filters rather than paging through " +
+        "everything.",
       input: z.object({
         workspace: workspaceArg,
         query: z
@@ -265,7 +266,11 @@ function createServer(env: Env, userId: string) {
         limit: z.number().int().min(1).max(200).default(50),
         cursor: cursorArg,
       }),
-      output: z.object({ issues: z.array(searchResultSchema), ...pageSchema }),
+      output: z.object({
+        issues: z.array(searchResultSchema),
+        ...pageSchema,
+        totalCapped: z.boolean(),
+      }),
       annotations: READ,
     },
     async (a) => {
@@ -273,7 +278,7 @@ function createServer(env: Env, userId: string) {
       const assigneeId = await resolveAssignee(run, actor.userId, a.assignee);
       const projectId = a.project ? (await requireProject(run, a.project)).id : undefined;
       const offset = Number(a.cursor ?? 0);
-      const { issues, total } = await run<{ issues: Issue[]; total: number }>({
+      const { issues, total, totalCapped, hasMore } = await run<IssuePage>({
         op: "findIssues",
         filter: {
           query: a.query?.trim() || undefined,
@@ -288,7 +293,8 @@ function createServer(env: Env, userId: string) {
       return {
         issues: issues.map((i) => views.searchResult(i)),
         total,
-        nextCursor: nextCursor(offset, issues.length, total),
+        totalCapped,
+        nextCursor: hasMore ? String(offset + issues.length) : undefined,
       };
     },
   );

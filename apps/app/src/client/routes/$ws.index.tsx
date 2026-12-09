@@ -1,7 +1,20 @@
-import { eq, inArray, isNull, not } from "@tanstack/db";
+import { eq, inArray, isNull, not, or } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Columns3, Ellipsis, LayoutList, ListFilter, Plus, Search, Trash2, X } from "lucide-react";
+import {
+  CircleDashed,
+  CircleUser,
+  Columns3,
+  Ellipsis,
+  LayoutList,
+  ListFilter,
+  Plus,
+  Search,
+  SignalHigh,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
@@ -9,29 +22,40 @@ import {
   PRIORITY_LABEL,
   STATUSES,
   STATUS_LABEL,
-  type Label,
   type Project,
+  type Status,
 } from "../../shared/model";
 import { ConfirmDialog } from "../components/confirm";
 import { PriorityIcon, StatusIcon } from "../components/icons";
 import { IssueBoard, IssueList } from "../components/issue-views";
 import { LabelDot, ProjectBadge } from "../components/issue-fields";
+import { FilterFieldMenu, FilterMenu, type FilterField } from "../components/filter-menu";
 import { Menu } from "../components/menu";
 import { toast } from "../components/toast";
 import { Avatar, Button, Kbd, Spinner, chord, cx } from "../components/ui";
 import { useWorkspace } from "../sync/use-workspace";
 
+/** A filter that may hold several values; a lone value (older links, `{assignee: "me"}`) is one. */
+const many = <T extends z.ZodType>(item: T) =>
+  z.preprocess((v) => (v === undefined || Array.isArray(v) ? v : [v]), z.array(item).optional());
+
 const searchSchema = z.object({
   view: z.enum(["list", "board"]).optional(),
-  status: z.enum(STATUSES).optional(),
-  priority: z.coerce.number().int().min(0).max(4).optional(),
-  assignee: z.string().optional(),
+  status: many(z.enum(STATUSES)),
+  priority: many(z.coerce.number().int().min(0).max(4)),
+  /** Member ids, plus "me" and "none" (unassigned). */
+  assignee: many(z.string()),
   project: z.string().optional(),
-  label: z.string().optional(),
+  /** Label names, matched without case. */
+  label: many(z.string()),
   q: z.string().optional(),
   done: z.boolean().optional(),
 });
 type Search = z.infer<typeof searchSchema>;
+
+const toggle = <T,>(list: T[], value: T) =>
+  list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+const orUndefined = <T,>(list: T[]) => (list.length ? list : undefined);
 
 export const Route = createFileRoute("/$ws/")({
   validateSearch: searchSchema,
@@ -51,14 +75,23 @@ function IssuesPage() {
 
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const project = projects.find((p) => p.key === search.project);
-  const label = search.label
-    ? labels.find((l) => l.name.toLowerCase() === search.label!.toLowerCase())
-    : undefined;
-  const assigneeId = search.assignee === "me" ? me.id : search.assignee;
+  const statuses = search.status ?? [];
+  const priorities = search.priority ?? [];
+  const assignees = search.assignee ?? [];
+  const labelNames = (search.label ?? []).map((n) => n.toLowerCase());
+  // "My issues" is the assignee filter holding just "me"; it reads as a view, not a filter chip.
+  const myIssues = assignees.length === 1 && assignees[0] === "me";
+  const assigneeIds = assignees.filter((a) => a !== "none").map((a) => (a === "me" ? me.id : a));
+  const unassigned = assignees.includes("none");
+  // Unknown label names match nothing rather than everything.
+  const labelIds = new Set(
+    labels.filter((l) => labelNames.includes(l.name.toLowerCase())).map((l) => l.id),
+  );
   const view = search.view ?? "list";
   const q = search.q?.toLowerCase().trim();
   // "My issues" hides finished work unless asked, like Linear's default.
-  const hideClosed = search.assignee === "me" && !search.done && view !== "board";
+  // An explicit status filter wins: picking "Done" there should show done issues.
+  const hideClosed = myIssues && !search.done && view !== "board" && statuses.length === 0;
 
   // The structured filters run as a live query, maintained incrementally as issues change.
   // Text and label matching (per keystroke / array membership) run on that smaller result.
@@ -67,68 +100,91 @@ function IssuesPage() {
       // Chained where() calls are ANDed.
       let query = qb.from({ i: sync.issues });
       if (project) query = query.where(({ i }) => eq(i.projectId, project.id));
-      const status = search.status;
-      if (status) query = query.where(({ i }) => eq(i.status, status));
-      const priority = search.priority;
-      if (priority !== undefined) query = query.where(({ i }) => eq(i.priority, priority));
-      if (assigneeId === "none") query = query.where(({ i }) => isNull(i.assigneeId));
-      else if (assigneeId) query = query.where(({ i }) => eq(i.assigneeId, assigneeId));
+      if (statuses.length) query = query.where(({ i }) => inArray(i.status, statuses));
+      if (priorities.length) query = query.where(({ i }) => inArray(i.priority, priorities));
+      if (unassigned && assigneeIds.length)
+        query = query.where(({ i }) =>
+          or(isNull(i.assigneeId), inArray(i.assigneeId, assigneeIds)),
+        );
+      else if (unassigned) query = query.where(({ i }) => isNull(i.assigneeId));
+      else if (assigneeIds.length)
+        query = query.where(({ i }) => inArray(i.assigneeId, assigneeIds));
       if (hideClosed) query = query.where(({ i }) => not(inArray(i.status, ["done", "canceled"])));
       return query;
     },
   });
   const visible = filtered.filter(
     (i) =>
-      // An unknown label name matches nothing rather than everything.
-      (!search.label || (!!label && i.labelIds.includes(label.id))) &&
+      (labelNames.length === 0 || i.labelIds.some((id) => labelIds.has(id))) &&
       (!q || i.title.toLowerCase().includes(q) || i.key.toLowerCase().startsWith(q)),
   );
 
   const title =
-    search.assignee === "me" && !project
+    myIssues && !project
       ? "My issues"
       : project
         ? project.name
         : view === "board"
           ? "Board"
           : "All issues";
-  const assignee = members.find((m) => m.id === assigneeId);
-  const activeFilters = [
-    search.status && {
+  const fields: FilterField[] = [
+    {
       key: "status",
-      label: (
-        <>
-          <StatusIcon status={search.status} size={12} /> {STATUS_LABEL[search.status]}
-        </>
-      ),
-      clear: () => set({ status: undefined }),
+      label: "Status",
+      icon: <CircleDashed className="size-3.5" />,
+      values: STATUSES.map((s) => ({
+        value: s,
+        label: STATUS_LABEL[s],
+        icon: <StatusIcon status={s} />,
+      })),
+      selected: statuses,
+      toggle: (v) => void set({ status: orUndefined(toggle(statuses, v as Status)) }),
     },
-    search.priority !== undefined && {
+    {
       key: "priority",
-      label: (
-        <>
-          <PriorityIcon priority={search.priority as 0} size={12} />{" "}
-          {PRIORITY_LABEL[search.priority as 0]}
-        </>
-      ),
-      clear: () => set({ priority: undefined }),
+      label: "Priority",
+      icon: <SignalHigh className="size-3.5" />,
+      values: PRIORITIES.map((p) => ({
+        value: String(p),
+        label: PRIORITY_LABEL[p],
+        icon: <PriorityIcon priority={p} />,
+      })),
+      selected: priorities.map(String),
+      toggle: (v) => void set({ priority: orUndefined(toggle(priorities, Number(v))) }),
     },
-    search.label && {
-      key: "label",
-      label: (
-        <>
-          {label && <LabelDot color={label.color} />} {label?.name ?? search.label}
-        </>
-      ),
-      clear: () => set({ label: undefined }),
-    },
-    search.assignee &&
-      search.assignee !== "me" && {
-        key: "assignee",
-        label: search.assignee === "none" ? "Unassigned" : (assignee?.name ?? "Someone"),
-        clear: () => set({ assignee: undefined }),
+    {
+      key: "assignee",
+      label: "Assignee",
+      icon: <CircleUser className="size-3.5" />,
+      values: [
+        { value: "none", label: "Unassigned", icon: <Avatar name={null} /> },
+        ...members.map((m) => ({
+          value: m.id,
+          label: m.id === me.id ? `${m.name} (you)` : m.name,
+          icon: <Avatar name={m.name} />,
+        })),
+      ],
+      // "me" is the signed-in member: show it ticked as them.
+      selected: myIssues ? [] : assignees.map((a) => (a === "me" ? me.id : a)),
+      toggle: (v) => {
+        const current = myIssues ? [] : assignees.map((a) => (a === "me" ? me.id : a));
+        void set({ assignee: orUndefined(toggle(current, v)) });
       },
-  ].filter(Boolean) as { key: string; label: ReactNode; clear: () => void }[];
+    },
+    {
+      key: "label",
+      label: "Label",
+      icon: <Tag className="size-3.5" />,
+      values: labels.map((l) => ({
+        value: l.name.toLowerCase(),
+        label: l.name,
+        icon: <LabelDot color={l.color} />,
+      })),
+      selected: labelNames,
+      toggle: (v) => void set({ label: orUndefined(toggle(labelNames, v)) }),
+    },
+  ];
+  const activeFields = fields.filter((f) => f.selected.length > 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -151,7 +207,15 @@ function IssuesPage() {
               onChange={(value) => set({ q: value || undefined })}
             />
           </div>
-          <FilterMenu search={search} set={set} members={members} labels={labels} meId={me.id} />
+          <FilterMenu
+            fields={fields}
+            align="end"
+            trigger={(open) => (
+              <Button size="sm" variant="ghost" onClick={open} className="border border-line">
+                <ListFilter className="size-3.5" /> Filter
+              </Button>
+            )}
+          />
           <div className="flex h-7 items-center rounded-md border border-line p-0.5">
             <ViewToggle
               active={view === "list"}
@@ -180,22 +244,10 @@ function IssuesPage() {
         </div>
       </header>
 
-      {activeFilters.length > 0 && (
+      {activeFields.length > 0 && (
         <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-4">
-          {activeFilters.map((f) => (
-            <span
-              key={f.key}
-              className="inline-flex h-6 items-center gap-1.5 rounded-md border border-line bg-raised pr-1 pl-2 text-[12px]"
-            >
-              {f.label}
-              <button
-                type="button"
-                onClick={f.clear}
-                className="rounded p-0.5 text-faint hover:bg-hover hover:text-fg"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
+          {activeFields.map((f) => (
+            <FilterChip key={f.key} field={f} clear={() => set({ [f.key]: undefined })} />
           ))}
           <button
             type="button"
@@ -205,7 +257,7 @@ function IssuesPage() {
                 status: undefined,
                 priority: undefined,
                 label: undefined,
-                assignee: search.assignee === "me" ? "me" : undefined,
+                assignee: myIssues ? ["me"] : undefined,
               })
             }
           >
@@ -230,9 +282,9 @@ function IssuesPage() {
           />
         ) : visible.length === 0 ? (
           <EmptyState
-            title={search.assignee === "me" ? "Nothing on your plate" : "No issues"}
+            title={myIssues ? "Nothing on your plate" : "No issues"}
             body={
-              activeFilters.length || q
+              activeFields.length || q
                 ? "No issues match these filters."
                 : `Create an issue with C, or open search with ${chord("K")}.`
             }
@@ -306,58 +358,39 @@ function ViewToggle(props: {
   );
 }
 
-function FilterMenu(props: {
-  search: Search;
-  set: (p: Partial<Search>) => void;
-  members: { id: string; name: string }[];
-  labels: Label[];
-  meId: string;
-}) {
-  type V = `status:${string}` | `priority:${number}` | `assignee:${string}` | `label:${string}`;
+/** "Status: Todo, In Progress": clicking reopens the field's values, × clears it. */
+function FilterChip({ field, clear }: { field: FilterField; clear: () => void }) {
+  // A selected value with no match (a renamed label, a removed member) still shows, by its raw value.
+  const picked = field.selected.map(
+    (sel) => field.values.find((v) => v.value === sel) ?? { value: sel, label: sel },
+  );
   return (
-    <Menu<V>
-      placeholder="Filter…"
-      align="end"
-      onSelect={(v) => {
-        const [kind, value] = v.split(":") as [string, string];
-        if (kind === "status") props.set({ status: value as Search["status"] });
-        if (kind === "priority") props.set({ priority: Number(value) });
-        if (kind === "assignee") props.set({ assignee: value });
-        if (kind === "label") props.set({ label: v.slice("label:".length) });
-      }}
-      items={[
-        ...STATUSES.map((s) => ({
-          value: `status:${s}` as V,
-          label: `Status: ${STATUS_LABEL[s]}`,
-          icon: <StatusIcon status={s} />,
-        })),
-        ...PRIORITIES.map((p) => ({
-          value: `priority:${p}` as V,
-          label: `Priority: ${PRIORITY_LABEL[p]}`,
-          icon: <PriorityIcon priority={p} />,
-        })),
-        ...props.labels.map((l) => ({
-          value: `label:${l.name}` as V,
-          label: `Label: ${l.name}`,
-          icon: <LabelDot color={l.color} />,
-        })),
-        {
-          value: "assignee:none",
-          label: "Assignee: Unassigned",
-          icon: <Avatar name={null} />,
-        },
-        ...props.members.map((m) => ({
-          value: `assignee:${m.id}` as V,
-          label: `Assignee: ${m.name}${m.id === props.meId ? " (you)" : ""}`,
-          icon: <Avatar name={m.name} />,
-        })),
-      ]}
-      trigger={(open) => (
-        <Button size="sm" variant="ghost" onClick={open} className="border border-line">
-          <ListFilter className="size-3.5" /> Filter
-        </Button>
-      )}
-    />
+    <span className="inline-flex h-6 items-center rounded-md border border-line bg-raised text-[12px]">
+      <FilterFieldMenu
+        field={field}
+        trigger={(open) => (
+          <button
+            type="button"
+            onClick={open}
+            className="inline-flex h-6 items-center gap-1.5 rounded-l-md pr-1 pl-2 hover:bg-hover"
+          >
+            <span className="text-faint">{field.label}:</span>
+            {picked.length === 1 && picked[0]!.icon}
+            {picked.length <= 2
+              ? picked.map((v) => v.label).join(", ")
+              : `${picked.length} selected`}
+          </button>
+        )}
+      />
+      <button
+        type="button"
+        onClick={clear}
+        aria-label={`Clear ${field.label} filter`}
+        className="mr-0.5 rounded p-0.5 text-faint hover:bg-hover hover:text-fg"
+      >
+        <X className="size-3" />
+      </button>
+    </span>
   );
 }
 

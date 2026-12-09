@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "946ec413-9e9b-4ed9-bc5e-9ba884124ed3",
+  "id": "a78e47e3-7487-4eff-968f-dfe422892b71",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "change_log": {
@@ -60,10 +60,17 @@
     "comments": {
       "name": "comments",
       "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -97,6 +104,11 @@
         }
       },
       "indexes": {
+        "comments_id_unique": {
+          "name": "comments_id_unique",
+          "columns": ["id"],
+          "isUnique": true
+        },
         "comments_issue": {
           "name": "comments_issue",
           "columns": ["issue_id", "created_at"],
@@ -313,6 +325,16 @@
         "issues_assignee": {
           "name": "issues_assignee",
           "columns": ["assignee_id", "updated_at", "id"],
+          "isUnique": false
+        },
+        "issues_project_updated": {
+          "name": "issues_project_updated",
+          "columns": ["project_id", "updated_at", "id"],
+          "isUnique": false
+        },
+        "issues_status_updated": {
+          "name": "issues_status_updated",
+          "columns": ["status", "updated_at", "id"],
           "isUnique": false
         }
       },

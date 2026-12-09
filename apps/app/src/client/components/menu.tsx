@@ -1,6 +1,7 @@
 import { Check, Plus } from "lucide-react";
 import {
   type ReactNode,
+  type RefObject,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -56,6 +57,43 @@ export function Menu<V>(
   );
 }
 
+/** Places a popover under `rect` (or above it, when there is no room below), inside the window. */
+export function usePlaceBelow(
+  panel: RefObject<HTMLElement | null>,
+  rect: DOMRect,
+  align: "start" | "end" | undefined,
+  setPos: (pos: { top: number; left: number }) => void,
+) {
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let left = align === "end" ? rect.right - w : rect.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    let top = rect.bottom + 4;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, rect.top - h - 4);
+    setPos({ top, left });
+  }, [panel, rect, align, setPos]);
+}
+
+/** Calls `onClose` on a mousedown outside every one of `panels`. */
+export function useOutsideClose(panels: RefObject<HTMLElement | null>[], onClose: () => void) {
+  const close = useEffectEvent(onClose);
+  const inside = useEffectEvent((target: Node) => panels.some((p) => p.current?.contains(target)));
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!inside(e.target as Node)) close();
+    };
+    // Deferred, so the click that opened the popover doesn't close it.
+    const t = setTimeout(() => document.addEventListener("mousedown", onDown));
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, []);
+}
+
 export function MenuPanel<V>(
   props: MenuOptions<V> & {
     rect: DOMRect;
@@ -73,29 +111,8 @@ export function MenuPanel<V>(
   const count = items.length + (canCreate ? 1 : 0);
   const isChecked = (v: V) => (props.multi ? !!props.values?.includes(v) : props.value === v);
 
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!el) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    let left = props.align === "end" ? props.rect.right - w : props.rect.left;
-    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
-    let top = props.rect.bottom + 4;
-    if (top + h > window.innerHeight - 8) top = Math.max(8, props.rect.top - h - 4);
-    setPos({ top, left });
-  }, [props.rect, props.align]);
-
-  const onClose = useEffectEvent(props.onClose);
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (!panel.current?.contains(e.target as Node)) onClose();
-    };
-    const t = setTimeout(() => document.addEventListener("mousedown", onDown));
-    return () => {
-      clearTimeout(t);
-      document.removeEventListener("mousedown", onDown);
-    };
-  }, []);
+  usePlaceBelow(panel, props.rect, props.align, setPos);
+  useOutsideClose([panel], props.onClose);
 
   const create = () => {
     props.onCreate?.(query.trim());

@@ -26,9 +26,11 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const theme = useTheme();
   const router = useRouter();
   const navigate = useNavigate();
-  const search: { assignee?: string; view?: string; project?: string } = useSearch({
+  const search: { assignee?: string | string[]; view?: string; project?: string } = useSearch({
     strict: false,
   });
+  // The list route parses `assignee` into an array; "My issues" is exactly ["me"].
+  const myIssues = [search.assignee].flat().join() === "me";
   const onList = router.state.location.pathname === `/${workspace.slug}`;
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   // Counts are aggregated live queries: an issue changing updates one number, not a rescan.
@@ -139,7 +141,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
           <NavItem
             ws={ws}
             to={{ assignee: "me" }}
-            active={onList && search.assignee === "me" && !search.project}
+            active={onList && myIssues && !search.project}
             icon={<User />}
             label="My issues"
             count={myOpen || undefined}
@@ -192,7 +194,9 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
       <div className="mt-auto flex items-center gap-2.5 border-t border-line px-1 pt-3">
         <span
           className="relative shrink-0"
-          title={status === "online" ? "Live" : status === "offline" ? "Reconnecting…" : "Connecting…"}
+          title={
+            status === "online" ? "Live" : status === "offline" ? "Reconnecting…" : "Connecting…"
+          }
         >
           <Avatar name={me.name} size={26} />
           <span

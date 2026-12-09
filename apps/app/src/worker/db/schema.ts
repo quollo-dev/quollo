@@ -51,6 +51,8 @@ export const issues = sqliteTable(
     index("issues_parent").on(t.parentId),
     index("issues_updated").on(t.updatedAt, t.id),
     index("issues_assignee").on(t.assigneeId, t.updatedAt, t.id),
+    index("issues_project_updated").on(t.projectId, t.updatedAt, t.id),
+    index("issues_status_updated").on(t.status, t.updatedAt, t.id),
   ],
 );
 
@@ -93,7 +95,9 @@ export const issueRelations = sqliteTable(
 export const comments = sqliteTable(
   "comments",
   {
-    id: text("id").primaryKey(),
+    // Stable integer rowid: orders same-millisecond comments, and VACUUM can't renumber it. Internal only.
+    seq: integer("seq").primaryKey(),
+    id: text("id").notNull().unique(),
     issueId: text("issue_id").notNull(),
     authorId: text("author_id").notNull(),
     body: text("body").notNull(),
