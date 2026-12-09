@@ -41,7 +41,7 @@ const cookiesOf = (res: Response) => res.headers.getSetCookie().map((c) => c.spl
 async function startAuthorization(cookie: string, scope = "mcp") {
   const reg = await SELF.fetch(`${ORIGIN}/oauth/register`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "cf-connecting-ip": uniqueName("ip") },
     body: JSON.stringify({
       client_name: "Test agent",
       redirect_uris: [REDIRECT],

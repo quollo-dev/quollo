@@ -145,38 +145,48 @@ export const createProjectInput = z.object({
   backlogEnabled: z.boolean().default(true),
 });
 
+/** Field sizes: Jira's 255-character titles, GitHub's 65,536-character descriptions. */
+export const MAX_TITLE = 255;
+export const MAX_DESCRIPTION = 65_536;
+export const MAX_COMMENT = 10_000;
+export const MAX_LABELS_PER_ISSUE = 10;
+
+/** Ends every "limit reached" message, so people and agents know how to ask for more. */
+export const LIMIT_HELP =
+  "Need more? Open an issue: https://github.com/quollo-dev/quollo/issues/new";
+
 export const dueDateSchema = z.iso.date().nullable();
 
 export const createIssueInput = z.object({
   /** Optional client-generated id, so optimistic rows keep their identity. */
   id: z.uuid().optional(),
   projectId: z.string().min(1),
-  title: z.string().trim().min(1).max(500),
-  description: z.string().max(100_000).default(""),
+  title: z.string().trim().min(1).max(MAX_TITLE),
+  description: z.string().max(MAX_DESCRIPTION).default(""),
   status: z.enum(STATUSES).optional(),
   priority: z.union(PRIORITIES.map((p) => z.literal(p))).default(0),
   assigneeId: z.string().nullable().default(null),
   parentId: z.string().nullable().default(null),
   dueDate: dueDateSchema.default(null),
-  labelIds: z.array(z.string().min(1)).max(50).default([]),
+  labelIds: z.array(z.string().min(1)).max(MAX_LABELS_PER_ISSUE).default([]),
 });
 
 export const updateIssueInput = z.object({
   id: z.string().min(1),
-  title: z.string().trim().min(1).max(500).optional(),
-  description: z.string().max(100_000).optional(),
+  title: z.string().trim().min(1).max(MAX_TITLE).optional(),
+  description: z.string().max(MAX_DESCRIPTION).optional(),
   status: z.enum(STATUSES).optional(),
   priority: z.union(PRIORITIES.map((p) => z.literal(p))).optional(),
   assigneeId: z.string().nullable().optional(),
   parentId: z.string().nullable().optional(),
   dueDate: dueDateSchema.optional(),
-  labelIds: z.array(z.string().min(1)).max(50).optional(),
+  labelIds: z.array(z.string().min(1)).max(MAX_LABELS_PER_ISSUE).optional(),
 });
 
 export const addCommentInput = z.object({
   id: z.uuid().optional(),
   issueId: z.string().min(1),
-  body: z.string().trim().min(1).max(50_000),
+  body: z.string().trim().min(1).max(MAX_COMMENT),
 });
 
 export const idInput = z.object({ id: z.string().min(1) });

@@ -40,6 +40,9 @@
     { "name": "CREATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
     // Per user: every authenticated /api request and workspace socket upgrade.
     { "name": "API_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } },
+    // Per IP: OAuth client registrations, each a KV write kept for 90 days. Periods can only be
+    // 10 or 60 seconds; a real client registers once.
+    { "name": "REGISTER_LIMITER", "namespace_id": "1005", "simple": { "limit": 3, "period": 60 } },
     // Per user: /mcp requests (agents loop; Linear allows OAuth apps ~83/min).
     { "name": "MCP_LIMITER", "namespace_id": "1004", "simple": { "limit": 100, "period": 60 } },
   ],

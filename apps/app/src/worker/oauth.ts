@@ -4,6 +4,7 @@ import {
   type ConsentDescription,
   insufficientScope,
   OAuthAuthorizationServer,
+  type OAuthHelpers,
   OAuthResourceServer,
 } from "@cloudflare/workers-oauth-provider";
 import { readSession } from "./auth";
@@ -20,6 +21,30 @@ import { handleMcp } from "./mcp";
 export type McpProps = { userId: string };
 
 export const MCP_SCOPE = "mcp";
+
+/** Connected apps one user may have. quollo has no screen to revoke them, so the oldest go. */
+export const MAX_GRANTS_PER_USER = 20;
+
+/**
+ * Revokes `userId`'s oldest grants beyond `MAX_GRANTS_PER_USER`. Runs after a new grant is made,
+ * so a consent that fails never costs an older app its connection.
+ */
+export async function trimGrants(
+  oauth: Pick<OAuthHelpers, "listUserGrants" | "revokeGrant">,
+  userId: string,
+): Promise<void> {
+  const grants = [];
+  let cursor: string | undefined;
+  do {
+    const listed = await oauth.listUserGrants(userId, { limit: 1000, cursor });
+    grants.push(...listed.items);
+    cursor = listed.cursor;
+  } while (cursor);
+  const excess = grants.length - MAX_GRANTS_PER_USER;
+  if (excess <= 0) return;
+  grants.sort((a, b) => a.createdAt - b.createdAt);
+  for (const grant of grants.slice(0, excess)) await oauth.revokeGrant(grant.id, userId);
+}
 
 type Servers = {
   authorization: OAuthAuthorizationServer<Env>;
@@ -88,7 +113,11 @@ export async function handleOAuth(
   )
     return servers(env).mcp.fetch(request, env, ctx);
   // Unauthenticated endpoints that write state (client registrations, consent handles).
-  if ((pathname === "/oauth/register" || pathname === "/authorize") && request.method === "POST") {
+  if (pathname === "/oauth/register" && request.method === "POST") {
+    const tooMany = await limited(env.REGISTER_LIMITER, clientIp(request));
+    if (tooMany) return tooMany;
+  }
+  if (pathname === "/authorize" && request.method === "POST") {
     const tooMany = await limited(env.AUTH_LIMITER, clientIp(request));
     if (tooMany) return tooMany;
   }
@@ -156,6 +185,7 @@ async function decideConsent(request: Request, env: Env, secret: string): Promis
     scope: approved.request.scope.length > 0 ? approved.request.scope : [MCP_SCOPE],
     props: { userId } satisfies McpProps,
   });
+  await trimGrants(oauth, userId);
   approved.headers.set("Location", redirectTo);
   return new Response(null, { status: 302, headers: approved.headers });
 }

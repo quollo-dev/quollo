@@ -3,7 +3,14 @@ import { useLiveQuery } from "@tanstack/react-db";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, Copy, Ellipsis, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import { STATUS_LABEL, type Issue, type Relation } from "../../shared/model";
+import {
+  MAX_COMMENT,
+  MAX_DESCRIPTION,
+  MAX_TITLE,
+  STATUS_LABEL,
+  type Issue,
+  type Relation,
+} from "../../shared/model";
 import { ConfirmDialog } from "../components/confirm";
 import { StatusIcon } from "../components/icons";
 import { BlockedIcon } from "../components/issue-views";
@@ -473,6 +480,7 @@ function EditableTitle({
     <textarea
       rows={1}
       className="field-sizing-content resize-none bg-transparent text-2xl leading-tight font-semibold outline-none"
+      maxLength={MAX_TITLE}
       value={draft ?? value}
       disabled={disabled}
       onChange={(e) => setDraft(e.target.value.replace(/\n/g, ""))}
@@ -537,6 +545,7 @@ function EditableDescription({
       <Textarea
         autoFocus
         className="field-sizing-content min-h-32 font-mono text-[12.5px] leading-relaxed"
+        maxLength={MAX_DESCRIPTION}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={save}
@@ -568,6 +577,7 @@ function CommentBox({ onSubmit }: { onSubmit: (body: string) => void }) {
       <textarea
         className="field-sizing-content min-h-16 w-full resize-none bg-transparent px-3 pt-3 text-[13px] outline-none placeholder:text-faint"
         placeholder="Leave a comment… (markdown)"
+        maxLength={MAX_COMMENT}
         value={body}
         onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {

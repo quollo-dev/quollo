@@ -71,7 +71,8 @@ export class WorkspaceDO extends Agent<Env> {
   async onStart() {
     const db = drizzle(this.ctx.storage, { schema });
     await migrate(db, migrations);
-    this.#svc = new WorkspaceService(db);
+    const sql = this.ctx.storage.sql;
+    this.#svc = new WorkspaceService(db, { storageBytes: () => sql.databaseSize });
   }
 
   /**

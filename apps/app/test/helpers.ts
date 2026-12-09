@@ -3,7 +3,7 @@ import { getAgentByName } from "agents";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import type { Actor } from "../src/shared/model";
 import * as schema from "../src/worker/db/schema";
-import { WorkspaceService } from "../src/worker/service/workspace-service";
+import { type ServiceOptions, WorkspaceService } from "../src/worker/service/workspace-service";
 import type { WorkspaceDO } from "../src/worker/workspace";
 
 let n = 0;
@@ -19,9 +19,9 @@ export const actor = (role: Actor["role"] = "admin", userId = "u-admin"): Actor 
 /** A fresh workspace DO (migrated via onStart) plus a service bound to its storage. */
 export async function workspace() {
   const stub = await getAgentByName(env.Workspace, uniqueName("ws"));
-  const withService = <T>(fn: (svc: WorkspaceService) => T) =>
+  const withService = <T>(fn: (svc: WorkspaceService) => T, opts?: ServiceOptions) =>
     runInDurableObject(stub, (_i: WorkspaceDO, state) =>
-      fn(new WorkspaceService(drizzle(state.storage, { schema }))),
+      fn(new WorkspaceService(drizzle(state.storage, { schema }), opts)),
     );
   return { stub, withService };
 }

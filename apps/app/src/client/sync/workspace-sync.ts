@@ -82,6 +82,9 @@ export class WorkspaceSync {
   private listeners = new Set<() => void>();
   /** Reconnects before the server's max connection age, so calls never hit an expired socket. */
   private renewTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Retries a failed load on the same socket; doubles from 2s each time, reset by success. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryDelay = 1_000;
   private lastMeCheck = 0;
   status: ConnectionStatus = "connecting";
   /**
@@ -182,12 +185,15 @@ export class WorkspaceSync {
     this.client = new AgentClient({ agent: "Workspace", name: workspaceId, host: location.host });
     this.client.addEventListener("open", () => {
       this.setStatus("online");
+      clearTimeout(this.retryTimer);
+      this.retryDelay = 1_000;
       void this.load();
       clearTimeout(this.renewTimer);
       this.renewTimer = setTimeout(() => this.client.reconnect(), RENEW_AFTER_MS);
     });
     this.client.addEventListener("close", (e: CloseEvent) => {
       clearTimeout(this.renewTimer);
+      clearTimeout(this.retryTimer);
       if (this.status === "revoked") return;
       this.caughtUp = false;
       this.setStatus("offline");
@@ -307,15 +313,23 @@ export class WorkspaceSync {
       await this.hydrated;
       if (!this.loaded) await this.applySnapshot();
       else await this.catchUp();
+      this.retryDelay = 1_000;
       if (this.status === "online") {
         this.caughtUp = true;
         this.notify();
       }
     } catch (e) {
       console.error("[quollo] sync failed", e);
-      // e.g. rate limited: try again while this socket is still up, or "open" will on reconnect.
-      if (this.status === "online")
-        setTimeout(() => this.status === "online" && void this.load(), 2_000);
+      // e.g. rate limited: try again while this socket is still up, backing off so a lasting
+      // failure doesn't loop every 2s. "open" cancels this and loads itself on reconnect.
+      if (this.status === "online") {
+        clearTimeout(this.retryTimer);
+        this.retryDelay = Math.min(this.retryDelay * 2, 30_000);
+        this.retryTimer = setTimeout(
+          () => this.status === "online" && void this.load(),
+          this.retryDelay,
+        );
+      }
     }
   }
 

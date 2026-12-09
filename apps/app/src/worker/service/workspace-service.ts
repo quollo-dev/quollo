@@ -1,4 +1,5 @@
-import { type SQL, and, asc, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
+import { type SQL, and, asc, count, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import {
   type Actor,
@@ -15,6 +16,7 @@ import {
   type RelationType,
   type Snapshot,
   type Status,
+  LIMIT_HELP,
   addCommentInput,
   createIssueInput,
   createLabelInput,
@@ -48,25 +50,71 @@ export const CHANGE_LOG_KEEP = 5_000;
 export const MAX_QUERY_LENGTH = 200;
 const MAX_QUERY_WORDS = 16;
 
+/**
+ * How much one workspace may hold. Hard caps: a write that would pass one is refused, and deleting
+ * frees room again. There is no cap on issues as such: storage decides how many fit.
+ */
+export const LIMITS = {
+  projects: 50,
+  labels: 200,
+  commentsPerIssue: 100,
+  subIssuesPerParent: 100,
+  relationsPerIssue: 100,
+  /** Levels of nesting, a top-level issue being level 1. */
+  subIssueDepth: 5,
+  /** Thousands of text-only issues; a real team's workspace stays well under it. */
+  storageBytes: 10 * 1024 * 1024,
+  /** Each entry copies its whole row, so a count alone would let long descriptions fill storage. */
+  changeLogBytes: 1024 * 1024,
+};
+export type Limits = typeof LIMITS;
+
+/** A change-log entry's size in bytes (`length` of TEXT counts characters). */
+const logRowBytes = sql<number>`length(CAST(${s.changeLog.row} AS BLOB))`;
+
 export class ServiceError extends Error {
   constructor(
-    readonly code: "forbidden" | "not_found" | "invalid" | "conflict" | "rate_limited",
+    readonly code:
+      | "forbidden"
+      | "not_found"
+      | "invalid"
+      | "conflict"
+      | "rate_limited"
+      | "limit_reached",
     message: string,
   ) {
     super(message);
   }
 }
 
+export type ServiceOptions = {
+  now?: () => number;
+  limits?: Limits;
+  /** Bytes the workspace's SQLite database takes up (`ctx.storage.sql.databaseSize`). */
+  storageBytes?: () => number;
+};
+
 /**
  * All workspace business logic. Synchronous: Durable Object SQLite is in-process,
  * and every write runs inside one transaction together with its change-log rows.
  * Callers (WebSocket RPC, MCP, tests) broadcast the returned changes.
+ * Being single-threaded, a count and the insert after it can't race, so the limits are exact.
  */
 export class WorkspaceService {
+  private readonly now: () => number;
+  private readonly limits: Limits;
+  private readonly storageBytes: () => number;
+  /** Size of the change log's rows, counted once and then kept up to date; undefined = unknown. */
+  private logBytes: number | undefined;
+
   constructor(
     private readonly db: DB,
-    private readonly now: () => number = Date.now,
-  ) {}
+    opts: ServiceOptions = {},
+  ) {
+    this.now = opts.now ?? Date.now;
+    this.limits = opts.limits ?? LIMITS;
+    this.storageBytes = opts.storageBytes ?? (() => 0);
+  }
 
   // ---------- reads ----------
 
@@ -269,6 +317,8 @@ export class WorkspaceService {
     if (this.db.select().from(s.projects).where(eq(s.projects.key, input.key)).get()) {
       throw new ServiceError("conflict", `Project key ${input.key} is already used`);
     }
+    this.requireSpace();
+    this.requireUnder(this.count(s.projects), this.limits.projects, "projects", "Delete a project");
     return this.tx(() => {
       const row = {
         id: crypto.randomUUID(),
@@ -296,8 +346,9 @@ export class WorkspaceService {
     const status = input.status ?? (project.backlogEnabled ? "backlog" : "todo");
     checkStatus(project, status);
     if (input.assigneeId) this.requireMember(input.assigneeId);
-    if (input.parentId) this.requireParent(input.parentId, null);
+    const parentId = input.parentId && this.requireParent(input.parentId, null).id;
     this.requireLabels(input.labelIds);
+    this.requireSpace();
     if (input.id && this.db.select().from(s.issues).where(eq(s.issues.id, input.id)).get()) {
       throw new ServiceError("conflict", `Issue ${input.id} already exists`);
     }
@@ -322,7 +373,7 @@ export class WorkspaceService {
           status,
           priority: input.priority,
           assigneeId: input.assigneeId,
-          parentId: input.parentId,
+          parentId,
           dueDate: input.dueDate,
           createdBy: actor.userId,
           createdAt: at,
@@ -346,8 +397,14 @@ export class WorkspaceService {
       .get()!;
     if (patch.status) checkStatus(project, patch.status);
     if (patch.assigneeId) this.requireMember(patch.assigneeId);
-    if (patch.parentId) this.requireParent(patch.parentId, current.id);
+    if (patch.parentId) patch.parentId = this.requireParent(patch.parentId, current).id;
     if (labelIds) this.requireLabels(labelIds);
+    // A full workspace can still be triaged: only edits that add text are refused.
+    const grows =
+      (patch.title?.length ?? current.title.length) +
+        (patch.description?.length ?? current.description.length) >
+      current.title.length + current.description.length;
+    if (grows) this.requireSpace();
 
     return this.tx(() => {
       if (labelIds) this.setLabels(current.id, labelIds);
@@ -365,6 +422,13 @@ export class WorkspaceService {
     requireRole(actor, "user");
     const input = parse(addCommentInput, raw);
     const issue = this.getIssue(input.issueId);
+    this.requireSpace();
+    this.requireUnder(
+      this.count(s.comments, eq(s.comments.issueId, issue.id)),
+      this.limits.commentsPerIssue,
+      `comments on ${issue.key}`,
+      "Delete old comments",
+    );
     return this.tx(() => {
       const comment: Comment = {
         id: input.id ?? crypto.randomUUID(),
@@ -425,6 +489,8 @@ export class WorkspaceService {
     const input = parse(createLabelInput, raw);
     const existing = this.findLabelByName(input.name);
     if (existing) return { label: existing, changes: [] };
+    this.requireSpace();
+    this.requireUnder(this.count(s.labels), this.limits.labels, "labels", "Delete unused labels");
     return this.tx(() => {
       const label: Label = {
         id: input.id ?? crypto.randomUUID(),
@@ -498,6 +564,18 @@ export class WorkspaceService {
     const symmetric = input.type === "related" || input.type === "duplicate";
     if (exists(from.id, to.id) || (symmetric && exists(to.id, from.id))) {
       throw new ServiceError("conflict", `${from.key} and ${to.key} are already related that way`);
+    }
+    this.requireSpace();
+    for (const issue of [from, to]) {
+      this.requireUnder(
+        this.count(
+          s.issueRelations,
+          or(eq(s.issueRelations.fromId, issue.id), eq(s.issueRelations.toId, issue.id)),
+        ),
+        this.limits.relationsPerIssue,
+        `relations on ${issue.key}`,
+        "Remove a relation",
+      );
     }
     return this.tx(() => {
       this.db
@@ -597,7 +675,14 @@ export class WorkspaceService {
   }
 
   private tx<T extends { changes: Change[] } | Change[]>(fn: () => T): T {
-    const result = this.db.transaction(() => fn());
+    let result: T;
+    try {
+      result = this.db.transaction(() => fn());
+    } catch (e) {
+      // Rolled back: whatever log() counted was never written.
+      this.logBytes = undefined;
+      throw e;
+    }
     this.trimLog();
     return result;
   }
@@ -606,14 +691,47 @@ export class WorkspaceService {
     const inserted = this.db
       .insert(s.changeLog)
       .values({ entity, entityId: row.id, op, row, at: this.now() })
-      .returning({ version: s.changeLog.version })
+      .returning({ version: s.changeLog.version, size: logRowBytes })
       .get();
+    if (this.logBytes !== undefined) this.logBytes += inserted.size;
     return { version: inserted.version, entity, op, row } as Change;
   }
 
+  /**
+   * Keeps the log within `CHANGE_LOG_KEEP` entries and `changeLogBytes`. Clients behind the oldest
+   * entry reload a snapshot. The newest entry always stays: it is the workspace's version.
+   */
   private trimLog() {
-    const cutoff = this.version() - CHANGE_LOG_KEEP;
-    if (cutoff > 0) this.db.delete(s.changeLog).where(lte(s.changeLog.version, cutoff)).run();
+    const newest = this.version();
+    const oldest =
+      this.db
+        .select({ v: sql<number>`min(${s.changeLog.version})` })
+        .from(s.changeLog)
+        .get()?.v ?? newest;
+    this.logBytes ??=
+      this.db
+        .select({ n: sql<number>`coalesce(sum(${logRowBytes}), 0)` })
+        .from(s.changeLog)
+        .get()?.n ?? 0;
+    const byCount = newest - CHANGE_LOG_KEEP;
+    const overBytes = this.logBytes > this.limits.changeLogBytes;
+    if (!overBytes && oldest > byCount) return;
+    // Over the size: trim to three quarters, so the next few writes don't each trim again.
+    const target = overBytes ? Math.floor(this.limits.changeLogBytes * 0.75) : Infinity;
+    const entries = this.db
+      .select({ version: s.changeLog.version, size: logRowBytes })
+      .from(s.changeLog)
+      .where(sql`${s.changeLog.version} < ${newest}`)
+      .orderBy(asc(s.changeLog.version))
+      .limit(overBytes ? CHANGE_LOG_KEEP : byCount - oldest + 1)
+      .all();
+    let upTo = 0;
+    for (const entry of entries) {
+      if (entry.version > byCount && this.logBytes <= target) break;
+      upTo = entry.version;
+      this.logBytes -= entry.size;
+    }
+    if (upTo > 0) this.db.delete(s.changeLog).where(lte(s.changeLog.version, upTo)).run();
   }
 
   private findIssue(idOrKey: string): Issue | undefined {
@@ -662,15 +780,76 @@ export class WorkspaceService {
     }
   }
 
-  /** Parent must exist, and setting it must not create a cycle. */
-  private requireParent(parentId: string, childId: string | null) {
-    let cursor: Issue | undefined = this.findIssue(parentId);
-    if (!cursor) throw new ServiceError("invalid", `Parent issue ${parentId} not found`);
-    for (let depth = 0; cursor && depth < 100; depth++) {
-      if (cursor.id === childId)
+  /**
+   * The parent `child` (null for a new issue) may go under: it exists, the move makes no cycle,
+   * the parent has room, and the deepest issue below `child` stays within `subIssueDepth`.
+   */
+  private requireParent(parentId: string, child: Issue | null): Issue {
+    const parent = this.findIssue(parentId);
+    if (!parent) throw new ServiceError("invalid", `Parent issue ${parentId} not found`);
+    if (parent.id === child?.parentId) return parent;
+    // Stored chains respect the depth cap, so this walk always reaches the top.
+    let level = 0;
+    for (let cursor: Issue | undefined = parent; cursor; level++) {
+      if (cursor.id === child?.id)
         throw new ServiceError("invalid", "An issue cannot be its own ancestor");
+      if (level > this.limits.subIssueDepth) break;
       cursor = cursor.parentId ? this.findIssue(cursor.parentId) : undefined;
     }
+    if (level + (child ? this.height(child.id) : 1) > this.limits.subIssueDepth) {
+      throw new ServiceError(
+        "limit_reached",
+        `Sub-issues can nest at most ${this.limits.subIssueDepth} levels deep. ${LIMIT_HELP}`,
+      );
+    }
+    this.requireUnder(
+      this.count(s.issues, eq(s.issues.parentId, parent.id)),
+      this.limits.subIssuesPerParent,
+      `sub-issues under ${parent.key}`,
+      "Move some to another parent",
+    );
+    return parent;
+  }
+
+  /** Levels from `id` down to its deepest sub-issue: 1 for an issue with none. */
+  private height(id: string): number {
+    // One recursive query, not an IN list per level: a level can hold more issues than SQLite
+    // allows bound parameters. Stops one past the cap, which is all the caller needs to know.
+    const row = this.db.get<{ h: number | null }>(
+      sql`WITH RECURSIVE sub(id, depth) AS (
+            SELECT ${id}, 1
+            UNION ALL
+            SELECT issues.id, sub.depth + 1 FROM issues JOIN sub ON issues.parent_id = sub.id
+            WHERE sub.depth <= ${this.limits.subIssueDepth}
+          ) SELECT max(depth) AS h FROM sub`,
+    );
+    return row?.h ?? 1;
+  }
+
+  private count(table: SQLiteTable, where?: SQL): number {
+    return this.db.select({ n: count() }).from(table).where(where).get()?.n ?? 0;
+  }
+
+  /**
+   * Refuses a write that would add a row past `max`. The message is final, not "try again": it
+   * reaches people as a toast and agents as an MCP error, so it says what frees room.
+   */
+  private requireUnder(used: number, max: number, what: string, fix: string) {
+    if (used < max) return;
+    throw new ServiceError(
+      "limit_reached",
+      `This workspace has reached its limit of ${max.toLocaleString("en-US")} ${what}. ${fix} to make room. ${LIMIT_HELP}`,
+    );
+  }
+
+  /** Refuses writes that add data once the workspace's database is at its size limit. */
+  private requireSpace() {
+    if (this.storageBytes() < this.limits.storageBytes) return;
+    const mb = Math.round(this.limits.storageBytes / (1024 * 1024));
+    throw new ServiceError(
+      "limit_reached",
+      `This workspace is full (${mb} MB). Delete issues or comments to make room. ${LIMIT_HELP}`,
+    );
   }
 }
 

@@ -4,6 +4,7 @@ import { CalendarDays, Plus, Tag } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  MAX_LABELS_PER_ISSUE,
   PRIORITIES,
   PRIORITY_LABEL,
   STATUSES,
@@ -304,15 +305,23 @@ export function LabelMenu(props: {
   trigger?: "icon" | "chip";
 }) {
   const selected = props.labels.filter((l) => props.value.includes(l.id));
+  /** False, with a toast, when adding one more would pass the cap (removing always works). */
+  const roomFor = (labelId: string | null) => {
+    if (labelId && props.value.includes(labelId)) return true;
+    if (props.value.length < MAX_LABELS_PER_ISSUE) return true;
+    toast(`An issue can have at most ${MAX_LABELS_PER_ISSUE} labels`, "error");
+    return false;
+  };
   return (
     <Menu
       multi
       disabled={props.disabled}
       placeholder="Add labels…"
       values={props.value}
-      onSelect={props.onToggle}
+      onSelect={(id) => roomFor(id) && props.onToggle(id)}
       createLabel="Create label"
       onCreate={async (name) => {
+        if (!roomFor(null)) return;
         try {
           const label = await props.onCreate(name);
           if (!props.value.includes(label.id)) props.onToggle(label.id);

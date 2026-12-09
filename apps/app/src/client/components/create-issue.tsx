@@ -1,7 +1,7 @@
 import { useLiveQuery } from "@tanstack/react-db";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Priority, Status } from "../../shared/model";
+import { MAX_DESCRIPTION, MAX_TITLE, type Priority, type Status } from "../../shared/model";
 import { createIssue } from "../lib/issue-actions";
 import { useIssueById } from "../sync/queries";
 import { useWorkspace } from "../sync/use-workspace";
@@ -114,12 +114,14 @@ export function CreateIssueDialog({
           autoFocus
           className="w-full bg-transparent px-5 pt-3 text-lg font-medium outline-none placeholder:text-faint"
           placeholder="Issue title"
+          maxLength={MAX_TITLE}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
         <textarea
           className="min-h-28 w-full resize-none bg-transparent px-5 pt-2 text-[13.5px] leading-relaxed outline-none placeholder:text-faint"
           placeholder="Add description… (markdown)"
+          maxLength={MAX_DESCRIPTION}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
         />

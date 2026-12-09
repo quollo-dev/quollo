@@ -495,6 +495,10 @@ describe("role table", () => {
     issueRows: null,
     requireMember: null,
     requireParent: null,
+    height: null,
+    count: null,
+    requireUnder: null,
+    requireSpace: null,
   };
 
   it("classifies every service method", () => {

@@ -3,6 +3,10 @@ import { getAgentByName } from "agents";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import {
+  MAX_COMMENT,
+  MAX_DESCRIPTION,
+  MAX_LABELS_PER_ISSUE,
+  MAX_TITLE,
   PRIORITIES,
   STATUSES,
   type Comment,
@@ -351,8 +355,8 @@ function createServer(env: Env, userId: string) {
         workspace: workspaceArg,
         issue: z.string().optional().describe("Key of the issue to update; omit to create"),
         project: z.string().optional().describe("Project key, required when creating"),
-        title: z.string().optional(),
-        description: z.string().optional().describe("Markdown"),
+        title: z.string().trim().max(MAX_TITLE).optional(),
+        description: z.string().max(MAX_DESCRIPTION).optional().describe("Markdown"),
         status: z.enum(STATUSES).optional(),
         priority: z
           .union(PRIORITIES.map((p) => z.literal(p)))
@@ -363,6 +367,7 @@ function createServer(env: Env, userId: string) {
         dueDate: z.iso.date().nullable().optional().describe("YYYY-MM-DD, or null to clear"),
         labels: z
           .array(z.string())
+          .max(MAX_LABELS_PER_ISSUE)
           .optional()
           .describe("Label names; replaces the issue's labels. Missing labels are created."),
       }),
@@ -411,7 +416,11 @@ function createServer(env: Env, userId: string) {
     {
       title: "Add comment",
       description: "Add a markdown comment to an issue.",
-      input: z.object({ workspace: workspaceArg, issue: issueArg, body: z.string() }),
+      input: z.object({
+        workspace: workspaceArg,
+        issue: issueArg,
+        body: z.string().max(MAX_COMMENT),
+      }),
       output: z.object({ issue: z.string(), comment: commentSchema }),
       annotations: ADD,
     },

@@ -1,4 +1,4 @@
-import type { Actor, Role } from "../shared/model";
+import { type Actor, LIMIT_HELP, type Role } from "../shared/model";
 
 /** Global directory (D1): who exists, which workspaces exist, and who belongs where with which role. */
 
@@ -51,7 +51,7 @@ export const MAX_WORKSPACES_PER_USER = 10;
 
 export class WorkspaceQuotaError extends Error {
   constructor() {
-    super(`You can create up to ${MAX_WORKSPACES_PER_USER} workspaces`);
+    super(`You can create up to ${MAX_WORKSPACES_PER_USER} workspaces. ${LIMIT_HELP}`);
   }
 }
 
