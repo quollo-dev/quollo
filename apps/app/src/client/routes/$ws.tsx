@@ -1,4 +1,4 @@
-import { Link, Outlet, createFileRoute, notFound } from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute, notFound, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { CommandPalette } from "../components/command-palette";
 import { CreateIssueDialog, type CreateDefaults } from "../components/create-issue";
@@ -8,9 +8,11 @@ import { useHotkey } from "../lib/hotkeys";
 import { WorkspaceContext, useConnectionStatus, useWorkspaceSync } from "../sync/use-workspace";
 
 export const Route = createFileRoute("/$ws")({
-  beforeLoad: ({ context, params }) => {
-    const workspace = context.me?.workspaces.find((w) => w.slug === params.ws);
-    if (!context.me || !workspace) throw notFound();
+  beforeLoad: ({ context, params, location }) => {
+    // Signed out (e.g. logged out in another tab): sign in, then come back here.
+    if (!context.me) throw redirect({ to: "/", search: { next: location.href } });
+    const workspace = context.me.workspaces.find((w) => w.slug === params.ws);
+    if (!workspace) throw notFound();
     return { workspace, workspaces: context.me.workspaces, user: context.me.user };
   },
   component: WorkspaceLayout,
