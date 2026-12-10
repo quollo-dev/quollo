@@ -52,7 +52,8 @@ export type WorkspaceOp =
   | { op: "listLabels" }
   | { op: "createLabel"; input: unknown }
   | { op: "addRelation"; input: unknown }
-  | { op: "removeRelation"; input: unknown };
+  | { op: "removeRelation"; input: unknown }
+  | { op: "importIssues"; input: unknown };
 
 /**
  * One instance per workspace: owns its SQLite database and every live connection.
@@ -304,6 +305,8 @@ export class WorkspaceAgent extends Agent<Env> {
         return this.publishResult(svc.addRelation(actor, req.input));
       case "removeRelation":
         return this.publishResult(svc.removeRelation(actor, req.input));
+      case "importIssues":
+        return this.publishResult(svc.importIssues(actor, req.input));
     }
   }
 

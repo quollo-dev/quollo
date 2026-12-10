@@ -314,8 +314,15 @@ function IssueDetail() {
               {thread.map((c) => (
                 <div key={c.id} className="group rounded-lg border border-line bg-raised p-3">
                   <div className="mb-1.5 flex items-center gap-2 text-[12px]">
-                    <Avatar name={memberName(c.authorId)} size={18} />
-                    <span className="font-medium">{memberName(c.authorId) ?? "Someone"}</span>
+                    <Avatar name={c.authorName ?? memberName(c.authorId)} size={18} />
+                    <span className="font-medium">
+                      {c.authorName ?? memberName(c.authorId) ?? "Someone"}
+                    </span>
+                    {c.authorName && (
+                      <span className="text-faint" title="Imported from another tracker">
+                        imported
+                      </span>
+                    )}
                     <span className="text-faint" title={new Date(c.createdAt).toLocaleString()}>
                       {timeAgo(c.createdAt)}
                     </span>
@@ -341,6 +348,7 @@ function IssueDetail() {
                         id: crypto.randomUUID(),
                         issueId: issue.id,
                         authorId: me.id,
+                        authorName: null,
                         body,
                         createdAt: Date.now(),
                       }),

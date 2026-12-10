@@ -92,7 +92,11 @@ export class Views {
   }
 
   comment(c: Comment): z.infer<typeof commentSchema> {
-    return { author: this.member(c.authorId), body: c.body, createdAt: iso(c.createdAt) };
+    return {
+      author: c.authorName ?? this.member(c.authorId),
+      body: c.body,
+      createdAt: iso(c.createdAt),
+    };
   }
 
   detail(d: IssueDetailRow): z.infer<typeof issueDetailSchema> {

@@ -42,6 +42,8 @@ export const issues = sqliteTable(
     assigneeId: text("assignee_id").references(() => members.id),
     parentId: text("parent_id"),
     dueDate: text("due_date"),
+    /** Where an imported issue came from (KIL-12 in Linear), so a re-import updates it. */
+    sourceRef: text("source_ref"),
     createdBy: text("created_by").notNull(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -53,6 +55,7 @@ export const issues = sqliteTable(
     index("issues_assignee").on(t.assigneeId, t.updatedAt, t.id),
     index("issues_project_updated").on(t.projectId, t.updatedAt, t.id),
     index("issues_status_updated").on(t.status, t.updatedAt, t.id),
+    uniqueIndex("issues_source_ref").on(t.sourceRef),
   ],
 );
 
@@ -100,6 +103,8 @@ export const comments = sqliteTable(
     id: text("id").notNull().unique(),
     issueId: text("issue_id").notNull(),
     authorId: text("author_id").notNull(),
+    /** An imported comment's original author, who has no account here; null for native ones. */
+    authorName: text("author_name"),
     body: text("body").notNull(),
     createdAt: integer("created_at").notNull(),
   },

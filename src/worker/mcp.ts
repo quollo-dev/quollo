@@ -3,14 +3,18 @@ import { getAgentByName } from "agents";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import {
+  IMPORT_LABEL,
   MAX_COMMENT,
   MAX_DESCRIPTION,
+  MAX_IMPORT_BATCH,
   MAX_LABELS_PER_ISSUE,
   MAX_TITLE,
   PRIORITIES,
   STATUSES,
   deriveProjectKey,
+  importIssuesInput,
   type Comment,
+  type ImportedIssue,
   type Issue,
   type Label,
   type Member,
@@ -551,6 +555,43 @@ function createServer(env: Env, userId: string) {
         });
       }
       return { relation: `removed: ${a.issue} ${a.type} ${a.other}` };
+    },
+  );
+
+  tool(
+    "import_issues",
+    {
+      title: "Import issues",
+      description:
+        `Import up to ${MAX_IMPORT_BATCH} issues from another tracker (Linear, Jira…) into a ` +
+        "project in one call (admins only). Each issue has a `ref`, its key in the source " +
+        "(KIL-12). Importing the same ref again updates that issue, replacing every field with " +
+        "what the call sends, so re-running a batch is safe. A batch is all-or-nothing: one " +
+        "invalid issue (a sub-issue limit, a ref imported into another project) saves none. `parent` and `relations` name other issues by ref, from this batch or an earlier " +
+        "one; refs not imported yet come back in `unresolved`: re-run that batch once they are. " +
+        "Comments keep their original author's name and date. While a project holds only " +
+        "imported issues, each keeps its source number (KIL-12 → HOD-12), so import every batch " +
+        `before adding issues by hand. Every imported issue gets the "${IMPORT_LABEL}" label. ` +
+        "Requests are capped at 1 MB: send smaller batches when descriptions are long.",
+      input: z.object({ workspace: workspaceArg, ...importIssuesInput.shape }),
+      output: z.object({
+        issues: z.array(
+          z.object({
+            ref: z.string(),
+            key: z.string(),
+            created: z.boolean().describe("false when an earlier import's issue was updated"),
+          }),
+        ),
+        unresolved: z.array(z.string()),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    async ({ workspace: slug, ...input }) => {
+      const { run } = await workspace(slug);
+      return run<{ issues: ImportedIssue[]; unresolved: string[] }>({
+        op: "importIssues",
+        input,
+      });
     },
   );
 

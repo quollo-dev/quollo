@@ -8,6 +8,7 @@ import {
   getTableColumns,
   gt,
   inArray,
+  isNull,
   lte,
   or,
   sql,
@@ -20,6 +21,7 @@ import {
   type Comment,
   type Entity,
   type EntityRow,
+  type ImportedIssue,
   type Issue,
   type Label,
   type Member,
@@ -29,12 +31,14 @@ import {
   type RelationType,
   type Snapshot,
   type Status,
+  IMPORT_LABEL,
   LIMIT_HELP,
   addCommentInput,
   createIssueInput,
   createLabelInput,
   createProjectInput,
   idInput,
+  importIssuesInput,
   issueKey,
   labelColor,
   relationId,
@@ -71,8 +75,11 @@ const MAX_QUERY_WORDS = 16;
 /** Shortest last word searched as a prefix: matches the FTS `prefix='2 3'` index. */
 const MIN_PREFIX = 2;
 
-/** Issue columns without `seq`, the internal FTS key that never leaves the database. */
-const { seq: _seq, ...issueColumns } = getTableColumns(s.issues);
+/**
+ * Issue columns without `seq`, the internal FTS key, and `sourceRef`, which only imports use:
+ * neither leaves the database.
+ */
+const { seq: _seq, sourceRef: _sourceRef, ...issueColumns } = getTableColumns(s.issues);
 /** Comment columns without `seq`, likewise internal. */
 const { seq: _cseq, ...commentColumns } = getTableColumns(s.comments);
 
@@ -476,6 +483,7 @@ export class WorkspaceService {
         id: input.id ?? crypto.randomUUID(),
         issueId: issue.id,
         authorId: actor.userId,
+        authorName: null,
         body: input.body,
         createdAt: this.now(),
       };
@@ -595,34 +603,11 @@ export class WorkspaceService {
     const from = this.getIssue(input.fromId);
     const to = this.getIssue(input.toId);
     if (from.id === to.id) throw new ServiceError("invalid", "An issue cannot relate to itself");
-    const exists = (a: string, b: string) =>
-      this.db
-        .select()
-        .from(s.issueRelations)
-        .where(
-          and(
-            eq(s.issueRelations.fromId, a),
-            eq(s.issueRelations.toId, b),
-            eq(s.issueRelations.type, input.type),
-          ),
-        )
-        .get();
-    const symmetric = input.type === "related" || input.type === "duplicate";
-    if (exists(from.id, to.id) || (symmetric && exists(to.id, from.id))) {
+    if (this.relationExists(from.id, to.id, input.type)) {
       throw new ServiceError("conflict", `${from.key} and ${to.key} are already related that way`);
     }
     this.requireSpace();
-    for (const issue of [from, to]) {
-      this.requireUnder(
-        this.count(
-          s.issueRelations,
-          or(eq(s.issueRelations.fromId, issue.id), eq(s.issueRelations.toId, issue.id)),
-        ),
-        this.limits.relationsPerIssue,
-        `relations on ${issue.key}`,
-        "Remove a relation",
-      );
-    }
+    for (const issue of [from, to]) this.requireRelationRoom(issue);
     return this.tx(() => {
       this.db
         .insert(s.issueRelations)
@@ -630,6 +615,201 @@ export class WorkspaceService {
         .run();
       const relation = toRelation({ fromId: from.id, toId: to.id, type: input.type });
       return { relation, changes: [this.log("relation", "upsert", relation)] };
+    });
+  }
+
+  /**
+   * Imports a batch of issues from another tracker into one project, in one transaction. Each
+   * issue's `ref` (KIL-12) is stored, so importing it again updates it instead of adding a copy.
+   * Parents and relations name other issues by ref, from this batch or an earlier one; a ref not
+   * imported yet is skipped and reported in `unresolved`, and re-running the batch links it.
+   * In a project holding only imported issues, an issue keeps its ref's number (KIL-12 → HOD-12).
+   */
+  importIssues(
+    actor: Actor,
+    raw: unknown,
+  ): { issues: ImportedIssue[]; unresolved: string[]; changes: Change[] } {
+    requireRole(actor, "admin");
+    const input = parse(importIssuesInput, raw);
+    const key = input.project.toUpperCase();
+    const project = this.db.select().from(s.projects).where(eq(s.projects.key, key)).get();
+    if (!project) throw new ServiceError("not_found", `Project ${key} not found`);
+    const seen = new Set<string>();
+    for (const item of input.issues) {
+      if (seen.has(item.ref))
+        throw new ServiceError("invalid", `${item.ref} appears twice in this batch`);
+      seen.add(item.ref);
+    }
+    this.requireSpace();
+
+    return this.tx(() => {
+      const changes: Change[] = [];
+      const unresolved: string[] = [];
+      const now = this.now();
+      const labelIds = new Map<string, string>();
+      const labelId = (name: string) => {
+        const k = name.toLowerCase();
+        let id = labelIds.get(k);
+        if (!id) labelIds.set(k, (id = this.findOrCreateLabel(name, changes).id));
+        return id;
+      };
+      // Numbers are only kept while every issue in the project came from an import.
+      const keepNumbers =
+        this.count(
+          s.issues,
+          and(eq(s.issues.projectId, project.id), isNull(s.issues.sourceRef)),
+        ) === 0;
+      let next = project.nextNumber;
+      const imported: (ImportedIssue & { id: string })[] = [];
+
+      // Pass 1: every issue exists, so pass 2 can link them to each other.
+      for (const item of input.issues) {
+        const existing = this.db
+          .select({ id: s.issues.id, projectId: s.issues.projectId })
+          .from(s.issues)
+          .where(eq(s.issues.sourceRef, item.ref))
+          .get();
+        if (existing && existing.projectId !== project.id) {
+          const other = this.issueKeys([existing.id])[existing.id];
+          throw new ServiceError("conflict", `${item.ref} was already imported as ${other}`);
+        }
+        let status = item.status ?? (project.backlogEnabled ? "backlog" : "todo");
+        if (status === "backlog" && !project.backlogEnabled) status = "todo";
+        const createdAt = item.createdAt ? Date.parse(item.createdAt) : now;
+        const fields = {
+          title: item.title,
+          description: item.description,
+          status,
+          priority: item.priority,
+          dueDate: item.dueDate,
+          createdAt,
+          updatedAt: item.updatedAt ? Date.parse(item.updatedAt) : createdAt,
+        };
+        const labels = [...item.labels, IMPORT_LABEL].map(labelId);
+        let id: string;
+        if (existing) {
+          id = existing.id;
+          // Without a source date, keep the creation time the first import stored.
+          const { createdAt: _created, ...rest } = fields;
+          this.db
+            .update(s.issues)
+            .set(item.createdAt ? fields : rest)
+            .where(eq(s.issues.id, id))
+            .run();
+        } else {
+          id = crypto.randomUUID();
+          const wanted = Number(/-(\d{1,9})$/.exec(item.ref)?.[1] ?? 0);
+          const free =
+            keepNumbers &&
+            wanted > 0 &&
+            !this.db
+              .select({ id: s.issues.id })
+              .from(s.issues)
+              .where(and(eq(s.issues.projectId, project.id), eq(s.issues.number, wanted)))
+              .get();
+          const number = free ? wanted : next;
+          next = Math.max(next, number + 1);
+          this.db
+            .insert(s.issues)
+            .values({
+              id,
+              projectId: project.id,
+              number,
+              sourceRef: item.ref,
+              assigneeId: null,
+              parentId: null,
+              createdBy: actor.userId,
+              ...fields,
+            })
+            .run();
+        }
+        this.setLabels(id, labels);
+        imported.push({ id, ref: item.ref, key: "", created: !existing });
+      }
+      if (next !== project.nextNumber) {
+        this.db
+          .update(s.projects)
+          .set({ nextNumber: next })
+          .where(eq(s.projects.id, project.id))
+          .run();
+      }
+
+      const idByRef = new Map(imported.map((i) => [i.ref, i.id]));
+      const resolve = (ref: string) =>
+        idByRef.get(ref) ??
+        this.db.select({ id: s.issues.id }).from(s.issues).where(eq(s.issues.sourceRef, ref)).get()
+          ?.id;
+
+      // Pass 2: parents, relations and comments.
+      input.issues.forEach((item, n) => {
+        const id = imported[n]!.id;
+        if (item.parent === null) {
+          this.db.update(s.issues).set({ parentId: null }).where(eq(s.issues.id, id)).run();
+        } else if (item.parent !== undefined) {
+          const parentId = resolve(item.parent);
+          if (!parentId) unresolved.push(`${item.ref}: parent ${item.parent} is not imported yet`);
+          else {
+            const parent = this.requireParent(parentId, this.getIssue(id));
+            this.db.update(s.issues).set({ parentId: parent.id }).where(eq(s.issues.id, id)).run();
+          }
+        }
+
+        for (const r of item.relations) {
+          const otherId = resolve(r.ref);
+          if (!otherId) {
+            unresolved.push(`${item.ref}: ${r.type} ${r.ref} is not imported yet`);
+            continue;
+          }
+          if (otherId === id) continue;
+          const type: RelationType =
+            r.type === "duplicate_of" ? "duplicate" : r.type === "blocked_by" ? "blocks" : r.type;
+          const [fromId, toId] = r.type === "blocked_by" ? [otherId, id] : [id, otherId];
+          if (this.relationExists(fromId, toId, type)) continue;
+          for (const issueId of [fromId, toId]) this.requireRelationRoom(this.getIssue(issueId));
+          this.db.insert(s.issueRelations).values({ fromId, toId, type }).run();
+          changes.push(this.log("relation", "upsert", toRelation({ fromId, toId, type })));
+        }
+
+        for (const c of item.comments) {
+          const createdAt = Date.parse(c.createdAt);
+          const dup = this.db
+            .select({ id: s.comments.id })
+            .from(s.comments)
+            .where(
+              and(
+                eq(s.comments.issueId, id),
+                eq(s.comments.createdAt, createdAt),
+                eq(s.comments.body, c.body),
+              ),
+            )
+            .get();
+          if (dup) continue;
+          this.requireUnder(
+            this.count(s.comments, eq(s.comments.issueId, id)),
+            this.limits.commentsPerIssue,
+            `comments on ${item.ref}`,
+            "Import fewer comments",
+          );
+          const comment: Comment = {
+            id: crypto.randomUUID(),
+            issueId: id,
+            authorId: actor.userId,
+            authorName: c.author,
+            body: c.body,
+            createdAt,
+          };
+          this.db.insert(s.comments).values(comment).run();
+          changes.push(this.log("comment", "upsert", comment));
+        }
+      });
+
+      // Logged last, so each row carries its parent and labels.
+      const issues = imported.map(({ id, ref, created }) => {
+        const issue = this.getIssue(id);
+        changes.push(this.log("issue", "upsert", issue));
+        return { ref, key: issue.key, created };
+      });
+      return { issues, unresolved, changes };
     });
   }
 
@@ -679,6 +859,46 @@ export class WorkspaceService {
       changes.push(this.log("issue", "upsert", { ...child, parentId: null, updatedAt: at }));
     changes.push(this.log("issue", "delete", issue));
     return changes;
+  }
+
+  private relationExists(fromId: string, toId: string, type: RelationType): boolean {
+    const exists = (a: string, b: string) =>
+      this.db
+        .select()
+        .from(s.issueRelations)
+        .where(
+          and(
+            eq(s.issueRelations.fromId, a),
+            eq(s.issueRelations.toId, b),
+            eq(s.issueRelations.type, type),
+          ),
+        )
+        .get() !== undefined;
+    const symmetric = type === "related" || type === "duplicate";
+    return exists(fromId, toId) || (symmetric && exists(toId, fromId));
+  }
+
+  private requireRelationRoom(issue: Issue) {
+    this.requireUnder(
+      this.count(
+        s.issueRelations,
+        or(eq(s.issueRelations.fromId, issue.id), eq(s.issueRelations.toId, issue.id)),
+      ),
+      this.limits.relationsPerIssue,
+      `relations on ${issue.key}`,
+      "Remove a relation",
+    );
+  }
+
+  /** The label named `name` (ignoring case), created if missing. Call inside a transaction. */
+  private findOrCreateLabel(name: string, changes: Change[]): Label {
+    const existing = this.findLabelByName(name);
+    if (existing) return existing;
+    this.requireUnder(this.count(s.labels), this.limits.labels, "labels", "Delete unused labels");
+    const label: Label = { id: crypto.randomUUID(), name: name.trim(), color: labelColor(name) };
+    this.db.insert(s.labels).values(label).run();
+    changes.push(this.log("label", "upsert", label));
+    return label;
   }
 
   private setLabels(issueId: string, labelIds: string[]) {

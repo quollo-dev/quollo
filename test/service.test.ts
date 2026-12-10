@@ -609,6 +609,7 @@ describe("role table", () => {
     deleteLabel: "admin",
     addRelation: "user",
     removeRelation: "user",
+    importIssues: "admin",
     // Private helpers (TypeScript `private` is still on the prototype at runtime).
     deleteIssueRows: null,
     setLabels: null,
@@ -626,6 +627,9 @@ describe("role table", () => {
     count: null,
     requireUnder: null,
     requireSpace: null,
+    relationExists: null,
+    requireRelationRoom: null,
+    findOrCreateLabel: null,
   };
 
   it("classifies every service method", () => {
@@ -684,6 +688,7 @@ describe("query plans", () => {
         WHERE issues.id IN (?, ?) ORDER BY lower(labels.name)`,
     labelByName: "SELECT * FROM labels WHERE lower(name) = lower(?)",
     issueById: "SELECT * FROM issues WHERE id = ?",
+    issueBySourceRef: "SELECT id, project_id FROM issues WHERE source_ref = ?",
     subIssueCount: "SELECT count(*) FROM issues WHERE parent_id = ?",
     subIssueDepth: `WITH RECURSIVE sub(id, depth) AS (
         SELECT ?, 1
@@ -707,5 +712,171 @@ describe("query plans", () => {
     );
     // The label join may sort: only the few label rows of the issues it was given.
     expect(plan).not.toMatch(sortsSmallResult.has(name) ? /SCAN/ : /TEMP B-TREE/);
+  });
+});
+
+describe("import", () => {
+  type Imported = {
+    issues: { ref: string; key: string; created: boolean }[];
+    unresolved: string[];
+  };
+  const importIssues = (stub: Awaited<ReturnType<typeof withProject>>["stub"], issues: unknown[]) =>
+    stub.run(admin, { op: "importIssues", input: { project: "QUO", issues } }) as Promise<Imported>;
+  const getIssue = async (stub: Awaited<ReturnType<typeof withProject>>["stub"], key: string) =>
+    (await stub.run(admin, { op: "getIssue", idOrKey: key })) as {
+      issue: Issue;
+      labels: Label[];
+      relations: { type: string; issue: { key: string } }[];
+      comments: Comment[];
+    };
+
+  it("keeps numbers, links parents and relations within a batch, and keeps dates", async () => {
+    const { stub } = await withProject();
+    const result = await importIssues(stub, [
+      { ref: "KIL-3", title: "Parent", createdAt: "2026-01-02T03:04:05.000Z", labels: ["Bug"] },
+      {
+        ref: "KIL-12",
+        title: "Child",
+        status: "done",
+        parent: "KIL-3",
+        relations: [{ type: "blocked_by", ref: "KIL-3" }],
+        comments: [{ author: "Dana", body: "Looks good", createdAt: "2026-02-01T00:00:00Z" }],
+      },
+    ]);
+    expect(result.issues).toEqual([
+      { ref: "KIL-3", key: "QUO-3", created: true },
+      { ref: "KIL-12", key: "QUO-12", created: true },
+    ]);
+    expect(result.unresolved).toEqual([]);
+
+    const parent = await getIssue(stub, "QUO-3");
+    expect(parent.issue.createdAt).toBe(Date.parse("2026-01-02T03:04:05.000Z"));
+    expect(parent.labels.map((l) => l.name)).toEqual(["Bug", "Migrated"]);
+    expect(parent.relations).toEqual([
+      expect.objectContaining({
+        type: "blocks",
+        issue: expect.objectContaining({ key: "QUO-12" }),
+      }),
+    ]);
+
+    const child = await getIssue(stub, "QUO-12");
+    expect(child.issue.parentId).toBe(parent.issue.id);
+    expect(child.issue.status).toBe("done");
+    expect(child.comments).toEqual([
+      expect.objectContaining({
+        authorId: admin.userId,
+        authorName: "Dana",
+        body: "Looks good",
+        createdAt: Date.parse("2026-02-01T00:00:00Z"),
+      }),
+    ]);
+
+    // Native issues continue after the highest imported number.
+    const next = (await stub.run(admin, {
+      op: "createIssue",
+      input: { projectId: parent.issue.projectId, title: "Native" },
+    })) as { issue: Issue };
+    expect(next.issue.key).toBe("QUO-13");
+  });
+
+  it("re-imports by ref without duplicates, and links refs from earlier batches", async () => {
+    const { stub } = await withProject();
+    const first = await importIssues(stub, [
+      { ref: "KIL-1", title: "One", relations: [{ type: "related", ref: "KIL-2" }] },
+    ]);
+    expect(first.unresolved).toEqual(["KIL-1: related KIL-2 is not imported yet"]);
+
+    await importIssues(stub, [{ ref: "KIL-2", title: "Two", parent: "KIL-1" }]);
+    const again = await importIssues(stub, [
+      {
+        ref: "KIL-1",
+        title: "One, renamed",
+        labels: ["Feature"],
+        relations: [{ type: "related", ref: "KIL-2" }],
+        comments: [{ author: "Dana", body: "Hi", createdAt: "2026-03-01T00:00:00Z" }],
+      },
+    ]);
+    expect(again).toEqual({
+      issues: [{ ref: "KIL-1", key: "QUO-1", created: false }],
+      unresolved: [],
+    });
+    await importIssues(stub, [
+      {
+        ref: "KIL-1",
+        title: "One, renamed",
+        relations: [{ type: "related", ref: "KIL-2" }],
+        comments: [{ author: "Dana", body: "Hi", createdAt: "2026-03-01T00:00:00Z" }],
+      },
+    ]);
+
+    const one = await getIssue(stub, "QUO-1");
+    expect(one.issue.title).toBe("One, renamed");
+    expect(one.labels.map((l) => l.name)).toEqual(["Migrated"]);
+    expect(one.relations).toHaveLength(1);
+    expect(one.comments).toHaveLength(1);
+    expect((await getIssue(stub, "QUO-2")).issue.parentId).toBe(one.issue.id);
+    expect((await stub.run(admin, { op: "listIssues" })) as Issue[]).toHaveLength(2);
+  });
+
+  it("refuses a ref already imported into another project", async () => {
+    const { stub } = await withProject();
+    await stub.run(admin, { op: "createProject", input: { key: "SEC", name: "Second" } });
+    await importIssues(stub, [{ ref: "KIL-1", title: "A" }]);
+    expect(
+      await errorOf(() =>
+        stub.run(admin, {
+          op: "importIssues",
+          input: { project: "SEC", issues: [{ ref: "KIL-1", title: "A" }] },
+        }),
+      ),
+    ).toMatch(/already imported as QUO-1/);
+  });
+
+  it("falls back to the next number once the project has a native issue", async () => {
+    const { stub, project } = await withProject();
+    await stub.run(admin, { op: "createIssue", input: { projectId: project.id, title: "Native" } });
+    const result = await importIssues(stub, [{ ref: "KIL-7", title: "Imported" }]);
+    expect(result.issues[0]!.key).toBe("QUO-2");
+  });
+
+  it("maps backlog to todo when the project has no backlog", async () => {
+    const { stub } = await withProject(false);
+    await importIssues(stub, [{ ref: "KIL-1", title: "Old", status: "backlog" }]);
+    expect((await getIssue(stub, "QUO-1")).issue.status).toBe("todo");
+  });
+
+  it("is admin-only and all-or-nothing", async () => {
+    const { stub } = await withProject();
+    const member = actor("user", "u-user");
+    expect(
+      await errorOf(() =>
+        stub.run(member, {
+          op: "importIssues",
+          input: { project: "QUO", issues: [{ ref: "KIL-1", title: "A" }] },
+        }),
+      ),
+    ).toMatch(/admin/);
+
+    // The second issue's parent would make a cycle with an earlier batch: nothing is written.
+    await importIssues(stub, [{ ref: "KIL-1", title: "A" }]);
+    await importIssues(stub, [{ ref: "KIL-2", title: "B", parent: "KIL-1" }]);
+    expect(
+      await errorOf(() =>
+        importIssues(stub, [
+          { ref: "KIL-3", title: "C" },
+          { ref: "KIL-1", title: "A", parent: "KIL-2" },
+        ]),
+      ),
+    ).toMatch(/ancestor/);
+    expect((await stub.run(admin, { op: "listIssues" })) as Issue[]).toHaveLength(2);
+
+    expect(
+      await errorOf(() =>
+        importIssues(stub, [
+          { ref: "KIL-9", title: "A" },
+          { ref: "KIL-9", title: "B" },
+        ]),
+      ),
+    ).toMatch(/twice/);
   });
 });

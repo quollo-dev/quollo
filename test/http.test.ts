@@ -742,6 +742,7 @@ describe("MCP", () => {
       "create_project",
       "delete_issue",
       "get_issue",
+      "import_issues",
       "list_comments",
       "list_projects",
       "remove_relation",
@@ -827,6 +828,41 @@ describe("MCP", () => {
     await call("create_project", { workspace, name: "Second", key: "SEC" });
     const ambiguous = await callTool("save_issue", { workspace, title: "Which?" });
     expect(ambiguous.content[0]!.text).toMatch(/Projects: HOD, SEC/);
+  });
+
+  it("imports issues with their parents, relations and comments", async () => {
+    const workspace = await agentWorkspace("IMP");
+    const issues = [
+      { ref: "KIL-2", title: "Parent", labels: ["bug"] },
+      {
+        ref: "KIL-5",
+        title: "Child",
+        parent: "KIL-2",
+        relations: [{ type: "blocks", ref: "KIL-2" }],
+        comments: [{ author: "Dana", body: "Old note", createdAt: "2026-01-01T00:00:00Z" }],
+      },
+    ];
+    const imported = await call("import_issues", { workspace, project: "IMP", issues });
+    expect(imported).toEqual({
+      issues: [
+        { ref: "KIL-2", key: "IMP-2", created: true },
+        { ref: "KIL-5", key: "IMP-5", created: true },
+      ],
+      unresolved: [],
+    });
+    const again = await call("import_issues", { workspace, project: "IMP", issues });
+    expect(again.issues.map((i: { created: boolean }) => i.created)).toEqual([false, false]);
+
+    const child = await call("get_issue", { workspace, issue: "IMP-5" });
+    expect(child).toMatchObject({ parent: "IMP-2", labels: ["Migrated"], commentCount: 1 });
+    expect(child.comments[0]).toEqual({
+      author: "Dana",
+      body: "Old note",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(child.relations).toEqual([
+      { type: "blocks", issue: expect.objectContaining({ key: "IMP-2" }) },
+    ]);
   });
 
   it("filters and pages search results", async () => {

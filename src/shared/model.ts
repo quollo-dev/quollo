@@ -97,6 +97,8 @@ export type Comment = {
   id: string;
   issueId: string;
   authorId: string;
+  /** An imported comment's original author, who has no account here; null for native ones. */
+  authorName: string | null;
   body: string;
   createdAt: number;
 };
@@ -282,6 +284,62 @@ export const relationInput = z.object({
   toId: ref,
   type: z.enum(RELATION_TYPES),
 });
+
+/** Issues one `importIssues` call takes. */
+export const MAX_IMPORT_BATCH = 100;
+/** Every imported issue gets this label, so an import can be found (and cleaned up) later. */
+export const IMPORT_LABEL = "Migrated";
+
+const sourceRef = z.string().trim().min(1).max(64);
+const isoDateTime = z.iso.datetime({ offset: true });
+
+export const IMPORT_RELATION_TYPES = ["blocks", "blocked_by", "related", "duplicate_of"] as const;
+
+export const importIssuesInput = z.object({
+  /** Project key, e.g. HOD. */
+  project: z.string().trim().min(1).max(10).describe("Project key to import into, e.g. HOD"),
+  issues: z
+    .array(
+      z.object({
+        ref: sourceRef.describe("The issue's key in the source tracker, e.g. KIL-12"),
+        title: z.string().trim().min(1).max(MAX_TITLE),
+        description: z.string().max(MAX_DESCRIPTION).default(""),
+        status: z.enum(STATUSES).optional(),
+        priority: z.union(PRIORITIES.map((p) => z.literal(p))).default(0),
+        dueDate: dueDateSchema.default(null),
+        labels: z
+          .array(z.string().trim().min(1).max(50))
+          .max(MAX_LABELS_PER_ISSUE - 1)
+          .default([])
+          .describe("Label names; missing labels are created"),
+        createdAt: isoDateTime.optional().describe("Original creation time, ISO 8601"),
+        updatedAt: isoDateTime.optional().describe("Original last update; defaults to createdAt"),
+        parent: sourceRef.nullable().optional().describe("Parent's ref, or null for none"),
+        relations: z
+          .array(z.object({ type: z.enum(IMPORT_RELATION_TYPES), ref: sourceRef }))
+          .max(100)
+          .default([])
+          .describe("Links to other issues by ref, phrased from this issue's side"),
+        comments: z
+          .array(
+            z.object({
+              author: z.string().trim().min(1).max(100),
+              body: z.string().trim().min(1).max(MAX_COMMENT),
+              createdAt: isoDateTime,
+            }),
+          )
+          .max(100)
+          .default([])
+          .describe("Oldest first is fine; each keeps its original author name and date"),
+      }),
+    )
+    .min(1)
+    .max(MAX_IMPORT_BATCH),
+});
+
+export type ImportIssuesInput = z.input<typeof importIssuesInput>;
+/** One imported issue: its source ref, its key here, and whether this call created it. */
+export type ImportedIssue = { ref: string; key: string; created: boolean };
 
 export type CreateProjectInput = z.input<typeof createProjectInput>;
 export type CreateIssueInput = z.input<typeof createIssueInput>;
