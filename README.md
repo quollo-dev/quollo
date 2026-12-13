@@ -8,8 +8,9 @@ Just what you need to track work:
 - Comments, relations, list and board views, filters and search
 - Updates live, no refresh
 - MCP server at `https://quollo.dev/mcp` for your agents
+- Moving from Linear or Jira? Have your agent import your issues, with their comments, subtasks and relations
 
-What it skips, on purpose:
+No:
 
 - No custom workflows: Backlog, Todo, In Progress, Done, Canceled. That's it.
 - No estimates, story points or sprint ceremonies
