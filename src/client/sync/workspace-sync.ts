@@ -415,13 +415,20 @@ export class WorkspaceSync {
       .filter((c) => c.version > this.version)
       .toSorted((a, b) => a.version - b.version);
     if (fresh.length === 0) return;
-    const byEntity = new Map<Entity, Change[]>();
-    for (const c of fresh) byEntity.set(c.entity, [...(byEntity.get(c.entity) ?? []), c]);
-    for (const [entity, list] of byEntity) {
+    // Only each row's last change: a catch-up can hold several for one row (an issue edited
+    // twice, an import re-run), and one sync transaction may not insert the same key twice.
+    const byEntity = new Map<Entity, Map<string, Change>>();
+    for (const c of fresh) {
+      let rows = byEntity.get(c.entity);
+      if (!rows) byEntity.set(c.entity, (rows = new Map()));
+      rows.delete(c.row.id);
+      rows.set(c.row.id, c);
+    }
+    for (const [entity, rows] of byEntity) {
       const sink = this.sinks.get(entity);
       if (!sink) continue;
       sink.begin();
-      for (const c of list) {
+      for (const c of rows.values()) {
         if (c.op === "delete") {
           // Comment deletes can name comments this client never loaded (unopened issues).
           // Ask syncedComments, not the collection: its has() also reflects optimistic state,
