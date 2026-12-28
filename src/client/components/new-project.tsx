@@ -2,7 +2,7 @@ import { useState } from "react";
 import { suggestProjectKey } from "../../shared/model";
 import { useWorkspace } from "../sync/use-workspace";
 import { Overlay } from "./create-issue";
-import { Button, Input } from "./ui";
+import { Button, Input, Toggle } from "./ui";
 
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const { sync } = useWorkspace();
@@ -62,12 +62,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           />
         </div>
         <label className="flex items-center gap-2 text-[13px] text-muted">
-          <input
-            type="checkbox"
-            checked={backlog}
-            onChange={(e) => setBacklog(e.target.checked)}
-            className="accent-accent"
-          />
+          <Toggle checked={backlog} onChange={setBacklog} />
           Use a Backlog status (new issues start in Backlog instead of Todo)
         </label>
         {error && <p className="text-[13px] text-red-400">{error}</p>}

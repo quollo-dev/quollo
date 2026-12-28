@@ -7,6 +7,16 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const enc = new TextEncoder();
 
+export function b64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+/** 256 random bits, safe in a URL. */
+export const randomToken = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
+
 /**
  * Over https a cookie gets the `__Host-` prefix: the browser then insists on `Secure`, `Path=/` and
  * no `Domain`, so a sibling subdomain can neither set nor overwrite it. Plain http (local
@@ -57,10 +67,7 @@ async function hmac(secret: string, data: string): Promise<string> {
     ["sign"],
   );
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(data));
-  return btoa(String.fromCharCode(...new Uint8Array(sig)))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
+  return b64url(new Uint8Array(sig));
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -107,6 +114,35 @@ export async function readSession(
     .bind(userId)
     .first<{ v: number }>();
   return row && String(row.v) === version ? userId : null;
+}
+
+/**
+ * Signed demo cookie: `demo.<workspaceId>.<expiresAtMs>.<hmac>`. It stands for no account, only
+ * for the one demo workspace it names. The signed `demo.` prefix tells it apart from a session.
+ */
+const DEMO_COOKIE = "quollo_demo";
+const DEMO_PREFIX = "demo";
+
+export async function createDemoCookie(
+  secret: string,
+  demo: { workspaceId: string; expiresAt: number },
+  secure: boolean,
+): Promise<string> {
+  const payload = `${DEMO_PREFIX}.${demo.workspaceId}.${demo.expiresAt}`;
+  const maxAge = Math.max(0, Math.floor((demo.expiresAt - Date.now()) / 1000));
+  return setCookie(DEMO_COOKIE, `${payload}.${await hmac(secret, payload)}`, maxAge, secure);
+}
+
+/** The demo workspace id from a valid, unexpired demo cookie; else null. */
+export async function readDemo(secret: string, request: Request): Promise<string | null> {
+  const raw = cookieValue(request, cookieName(DEMO_COOKIE, isSecure(request)));
+  if (!raw) return null;
+  const [prefix, workspaceId, expires, sig, ...rest] = raw.split(".");
+  if (prefix !== DEMO_PREFIX || !workspaceId || !expires || !sig || rest.length > 0) return null;
+  const expiresAt = Number(expires);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return null;
+  const expected = await hmac(secret, `${prefix}.${workspaceId}.${expires}`);
+  return timingSafeEqual(sig, expected) ? workspaceId : null;
 }
 
 /**

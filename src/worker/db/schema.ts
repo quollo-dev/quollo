@@ -14,6 +14,8 @@ export const members = sqliteTable("members", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   avatarUrl: text("avatar_url"),
+  /** No longer in the workspace. The row stays, so old issues and comments keep their name. */
+  removed: integer("removed", { mode: "boolean" }).notNull().default(false),
 });
 
 export const projects = sqliteTable("projects", {

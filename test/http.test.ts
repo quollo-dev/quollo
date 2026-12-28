@@ -11,102 +11,15 @@ import {
 } from "../src/shared/model";
 import { isExpired } from "../src/worker/workspace";
 import { createWorkspace } from "../src/worker/directory";
-import { uniqueName } from "./helpers";
-
-async function devLogin(name: string) {
-  const res = await SELF.fetch("https://quollo.test/api/dev-login", {
-    method: "POST",
-    body: JSON.stringify({ name }),
-    // Each sign-in from its own address, so the per-IP sign-in limit never trips across tests.
-    headers: { "content-type": "application/json", "cf-connecting-ip": uniqueName("ip") },
-  });
-  expect(res.status).toBe(200);
-  const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
-  const { user } = await res.json<{ user: { id: string } }>();
-  return { cookie, userId: user.id };
-}
-
-const ORIGIN = "https://quollo.test";
-const REDIRECT = "http://localhost:9/cb";
-
-function b64url(bytes: Uint8Array) {
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-}
-
-const cookiesOf = (res: Response) => res.headers.getSetCookie().map((c) => c.split(";")[0]!);
-
-/** Registers a public MCP client and opens its consent page as the signed-in user. */
-async function startAuthorization(cookie: string, scope = "mcp") {
-  const reg = await SELF.fetch(`${ORIGIN}/oauth/register`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "cf-connecting-ip": uniqueName("ip") },
-    body: JSON.stringify({
-      client_name: "Test agent",
-      redirect_uris: [REDIRECT],
-      token_endpoint_auth_method: "none",
-    }),
-  });
-  expect(reg.status).toBe(201);
-  const { client_id } = await reg.json<{ client_id: string }>();
-  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = b64url(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
-  );
-  const query = new URLSearchParams({
-    response_type: "code",
-    client_id,
-    redirect_uri: REDIRECT,
-    scope,
-    state: "xyz",
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    resource: `${ORIGIN}/mcp`,
-  });
-  const page = await SELF.fetch(`${ORIGIN}/authorize?${query}`, {
-    headers: { cookie },
-    redirect: "manual",
-  });
-  return { client_id, verifier, query, page };
-}
-
-/** Answers a consent page; returns the redirect back to the client. */
-async function decide(cookie: string, page: Response, decision: "approve" | "deny"): Promise<URL> {
-  expect(page.status).toBe(200);
-  const html = await page.text();
-  const handle = /name="handle" value="([^"]+)"/.exec(html)![1]!;
-  const user = /name="user" value="([^"]+)"/.exec(html)![1]!;
-  const res = await SELF.fetch(`${ORIGIN}/authorize`, {
-    method: "POST",
-    headers: { cookie: [cookie, ...cookiesOf(page)].join("; ") },
-    body: new URLSearchParams({ handle, user, decision }),
-    redirect: "manual",
-  });
-  expect(res.status).toBe(302);
-  return new URL(res.headers.get("location")!);
-}
-
-/** The full MCP sign-in a client does: register, consent as `cookie`'s user, exchange the code. */
-async function mcpToken(cookie: string, scope = "mcp"): Promise<string> {
-  const { client_id, verifier, page } = await startAuthorization(cookie, scope);
-  const back = await decide(cookie, page, "approve");
-  expect(back.searchParams.get("state")).toBe("xyz");
-  const res = await SELF.fetch(`${ORIGIN}/oauth/token`, {
-    method: "POST",
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code: back.searchParams.get("code")!,
-      redirect_uri: REDIRECT,
-      client_id,
-      code_verifier: verifier,
-      resource: `${ORIGIN}/mcp`,
-    }),
-  });
-  expect(res.status).toBe(200);
-  return (await res.json<{ access_token: string }>()).access_token;
-}
+import {
+  ORIGIN,
+  cookiesOf,
+  decide,
+  devLogin,
+  mcpToken,
+  startAuthorization,
+  uniqueName,
+} from "./helpers";
 
 describe("sign-in", () => {
   it("lists the configured providers without a session", async () => {
@@ -142,6 +55,21 @@ describe("sign-in", () => {
       redirect: "manual",
     });
     expect(wrongState.status).toBe(400);
+  });
+
+  it("returns to the sign-in screen when the user cancels at the provider", async () => {
+    for (const [query, back] of [
+      ["", "/?pick=true"],
+      ["?next=/acme", "/?next=%2Facme"],
+    ]) {
+      const start = await SELF.fetch(`${ORIGIN}/auth/github${query}`, { redirect: "manual" });
+      const state = new URL(start.headers.get("location")!).searchParams.get("state");
+      const res = await SELF.fetch(
+        `${ORIGIN}/auth/github/callback?error=access_denied&state=${state}`,
+        { headers: { cookie: cookiesOf(start).join("; ") }, redirect: "manual" },
+      );
+      expect(res.headers.get("location")).toBe(back);
+    }
   });
 
   it("only returns to same-origin paths", async () => {

@@ -1,4 +1,11 @@
-import { type Actor, LIMIT_HELP, type Role } from "../shared/model";
+import {
+  type Actor,
+  type Invite,
+  LIMIT_HELP,
+  type MemberWithRole,
+  type Role,
+} from "../shared/model";
+import { randomToken } from "./auth";
 
 /** Global directory (D1): who exists, which workspaces exist, and who belongs where with which role. */
 
@@ -99,4 +106,187 @@ export async function resolveActor(
     .bind(userId, workspaceId)
     .first<Actor>();
   return row ?? null;
+}
+
+// ---------- Members ----------
+
+/** Everyone in the workspace, oldest member first. */
+export async function listMembers(db: D1Database, workspaceId: string): Promise<MemberWithRole[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT u.id, u.name, u.avatar_url AS avatarUrl, m.role FROM memberships m
+       JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.created_at, u.name`,
+    )
+    .bind(workspaceId)
+    .all<MemberWithRole>();
+  return results;
+}
+
+/**
+ * True when the membership `m` isn't its workspace's only admin. Part of the write itself, so two
+ * admins demoting or removing each other at once can't leave none.
+ */
+const NOT_LAST_ADMIN = `(m.role <> 'admin' OR (SELECT count(*) FROM memberships o
+  WHERE o.workspace_id = m.workspace_id AND o.role = 'admin') > 1)`;
+
+/**
+ * Demoting an admin also ends every open invite link: they have seen them all, and could use one
+ * from another account to be admin again. False when nothing changed: not a member, or the only
+ * admin.
+ */
+export async function setRole(
+  db: D1Database,
+  workspaceId: string,
+  userId: string,
+  role: Role,
+): Promise<boolean> {
+  const [, updated] = await db.batch([
+    // First, while their old role still shows. Only if the demotion below will go through.
+    db
+      .prepare(
+        `DELETE FROM invites WHERE workspace_id = ?3 AND ?1 <> 'admin' AND EXISTS
+         (SELECT 1 FROM memberships m WHERE m.user_id = ?2 AND m.workspace_id = ?3
+          AND m.role = 'admin' AND ${NOT_LAST_ADMIN})`,
+      )
+      .bind(role, userId, workspaceId),
+    db
+      .prepare(
+        `UPDATE memberships AS m SET role = ?1 WHERE m.user_id = ?2 AND m.workspace_id = ?3
+         AND (?1 = 'admin' OR ${NOT_LAST_ADMIN})`,
+      )
+      .bind(role, userId, workspaceId),
+  ]);
+  return (updated?.meta.changes ?? 0) > 0;
+}
+
+/**
+ * Removes a member and, with them, every open invite link: they may have one, and could use it to
+ * come straight back. False when nothing changed: not a member, or the only admin.
+ */
+export async function removeMembership(
+  db: D1Database,
+  workspaceId: string,
+  userId: string,
+): Promise<boolean> {
+  const [removed] = await db.batch([
+    db
+      .prepare(
+        `DELETE FROM memberships AS m WHERE m.user_id = ? AND m.workspace_id = ?
+         AND ${NOT_LAST_ADMIN}`,
+      )
+      .bind(userId, workspaceId),
+    // Only if they are really gone: a refused removal keeps the links.
+    db
+      .prepare(
+        `DELETE FROM invites WHERE workspace_id = ?1 AND NOT EXISTS
+         (SELECT 1 FROM memberships WHERE workspace_id = ?1 AND user_id = ?2)`,
+      )
+      .bind(workspaceId, userId),
+  ]);
+  return (removed?.meta.changes ?? 0) > 0;
+}
+
+// ---------- Workspace ----------
+
+export async function renameWorkspace(db: D1Database, id: string, name: string): Promise<void> {
+  await db.prepare("UPDATE workspaces SET name = ? WHERE id = ?").bind(name, id).run();
+}
+
+/** Its memberships and invites go with it (ON DELETE CASCADE). */
+export async function deleteWorkspace(db: D1Database, id: string): Promise<void> {
+  await db.prepare("DELETE FROM workspaces WHERE id = ?").bind(id).run();
+}
+
+// ---------- Invite links ----------
+
+/** Open links one workspace may have. */
+export const MAX_INVITES = 20;
+
+/** Null when the workspace already has `MAX_INVITES` open links. */
+export async function createInvite(
+  db: D1Database,
+  workspaceId: string,
+  role: Role,
+  ttlMs: number,
+): Promise<Invite | null> {
+  const token = randomToken();
+  const now = Date.now();
+  const expiresAt = now + ttlMs;
+  const [, inserted] = await db.batch([
+    db
+      .prepare("DELETE FROM invites WHERE workspace_id = ? AND expires_at <= ?")
+      .bind(workspaceId, now),
+    db
+      .prepare(
+        `INSERT INTO invites (token, workspace_id, role, created_at, expires_at)
+         SELECT ?1, ?2, ?3, ?4, ?5
+         WHERE (SELECT count(*) FROM invites WHERE workspace_id = ?2) < ?6`,
+      )
+      .bind(token, workspaceId, role, now, expiresAt, MAX_INVITES),
+  ]);
+  return inserted?.meta.changes ? { token, role, expiresAt } : null;
+}
+
+/** The workspace's links that still work, newest first. */
+export async function listInvites(db: D1Database, workspaceId: string): Promise<Invite[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT token, role, expires_at AS expiresAt FROM invites
+       WHERE workspace_id = ? AND expires_at > ? ORDER BY created_at DESC`,
+    )
+    .bind(workspaceId, Date.now())
+    .all<Invite>();
+  return results;
+}
+
+export async function revokeInvite(
+  db: D1Database,
+  workspaceId: string,
+  token: string,
+): Promise<void> {
+  await db
+    .prepare("DELETE FROM invites WHERE workspace_id = ? AND token = ?")
+    .bind(workspaceId, token)
+    .run();
+}
+
+/** The workspace a link leads to and the role it gives, or null once it no longer works. */
+export async function getInvite(db: D1Database, token: string): Promise<DirMembership | null> {
+  return db
+    .prepare(
+      `SELECT w.id AS workspaceId, w.slug, w.name, i.role FROM invites i
+       JOIN workspaces w ON w.id = i.workspace_id WHERE i.token = ? AND i.expires_at > ?`,
+    )
+    .bind(token, Date.now())
+    .first<DirMembership>();
+}
+
+/**
+ * Joins `userId` to the link's workspace. Someone already in it keeps the role they have. Null when
+ * the link no longer works, checked by the insert itself: it may be revoked at the same moment.
+ */
+export async function acceptInvite(
+  db: D1Database,
+  token: string,
+  userId: string,
+): Promise<DirMembership | null> {
+  const now = Date.now();
+  const [, joined] = await db.batch<DirMembership>([
+    db
+      .prepare(
+        `INSERT INTO memberships (user_id, workspace_id, role, created_at)
+         SELECT ?, workspace_id, role, ? FROM invites WHERE token = ? AND expires_at > ?
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(userId, now, token, now),
+    db
+      .prepare(
+        `SELECT w.id AS workspaceId, w.slug, w.name, m.role FROM invites i
+         JOIN workspaces w ON w.id = i.workspace_id
+         JOIN memberships m ON m.workspace_id = w.id AND m.user_id = ?
+         WHERE i.token = ? AND i.expires_at > ?`,
+      )
+      .bind(userId, token, now),
+  ]);
+  return joined?.results[0] ?? null;
 }

@@ -73,11 +73,15 @@ export type WorkspaceContextValue = {
   workspace: Me["workspaces"][number];
   workspaces: Me["workspaces"];
   me: Me["user"];
+  /** This is a visitor's demo, not a real workspace. */
+  demo: boolean;
   /** Opens the create-issue dialog, optionally prefilled. */
   openCreate: (defaults?: CreateDefaults) => void;
   openPalette: () => void;
   /** Opens the new-project dialog (admins only). */
   openNewProject: () => void;
+  /** Opens the "Connect your agent" dialog. */
+  openConnect: () => void;
 };
 
 export const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

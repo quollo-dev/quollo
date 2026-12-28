@@ -144,9 +144,12 @@ export function AssigneeMenu(props: {
   trigger?: "icon" | "chip";
 }) {
   const current = props.members.find((m) => m.id === props.value);
-  const sorted = props.members.toSorted((a, b) =>
-    a.id === props.meId ? -1 : b.id === props.meId ? 1 : a.name.localeCompare(b.name),
-  );
+  // Someone who left stays listed only where they are still the assignee.
+  const sorted = props.members
+    .filter((m) => !m.removed || m.id === props.value)
+    .toSorted((a, b) =>
+      a.id === props.meId ? -1 : b.id === props.meId ? 1 : a.name.localeCompare(b.name),
+    );
   return (
     <Menu<string | null>
       disabled={props.disabled}

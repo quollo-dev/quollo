@@ -3,6 +3,7 @@ import { AgentClient } from "agents/client";
 import { LocalCache } from "./local-cache";
 import { api } from "../api";
 import {
+  CLOSE_REAUTHENTICATE,
   CLOSE_REVOKED,
   CLOSE_UNAUTHENTICATED,
   CONNECTION_EXPIRED,
@@ -25,6 +26,7 @@ import type {
   Relation,
   RelationInput,
   Snapshot,
+  UpdateProjectInput,
 } from "../../shared/model";
 
 type SyncParams = Parameters<SyncConfig<any, string>["sync"]>[0];
@@ -202,8 +204,11 @@ export class WorkspaceSync {
       // Any other close reconnects and resyncs on "open". If we were removed meanwhile, the
       // Worker refuses the upgrade with a 403 the browser can't see (it's just another failed
       // attempt), so ask /api/me: that prunes the cache and moves the UI off this workspace.
-      if (Date.now() - this.lastMeCheck > ME_CHECK_INTERVAL_MS) {
-        this.lastMeCheck = Date.now();
+      // Told to reauthenticate, our role may just have changed: always ask then, and again if
+      // reconnecting fails, since we may have been removed in between.
+      const reauthenticate = e.code === CLOSE_REAUTHENTICATE;
+      if (reauthenticate || Date.now() - this.lastMeCheck > ME_CHECK_INTERVAL_MS) {
+        this.lastMeCheck = reauthenticate ? 0 : Date.now();
         api.refreshMe();
       }
     });
@@ -214,6 +219,11 @@ export class WorkspaceSync {
 
   createProject(input: CreateProjectInput) {
     return this.mutate("createProject", input);
+  }
+
+  /** Not optimistic: turning Backlog off also moves issues, which only the server does. */
+  updateProject(input: UpdateProjectInput) {
+    return this.mutate("updateProject", input);
   }
 
   /** Not optimistic: the UI confirms first, and many rows go at once. */

@@ -1,0 +1,21 @@
+import { Link } from "@tanstack/react-router";
+import { buttonClass, cx } from "./ui";
+
+/** The strip above a demo: what this is, and the way to a real workspace. */
+export function DemoBanner() {
+  return (
+    <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-1.5 text-[13px]">
+      <p className="min-w-0 flex-1 truncate">
+        <span className="font-medium">You're in a demo.</span>{" "}
+        <span className="text-muted">Only you can see it, and it's deleted after 24 hours.</span>
+      </p>
+      <Link
+        to="/"
+        search={{ pick: true }}
+        className={cx(buttonClass("primary", "sm"), "rounded-full! px-3")}
+      >
+        Sign in
+      </Link>
+    </div>
+  );
+}

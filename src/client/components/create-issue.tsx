@@ -13,7 +13,7 @@ import {
   StatusMenu,
   statusesFor,
 } from "./issue-fields";
-import { Button, Kbd, MOD, Spinner, cx } from "./ui";
+import { Button, Kbd, MOD, Spinner, Toggle, cx } from "./ui";
 
 export type CreateDefaults = {
   projectId?: string;
@@ -176,25 +176,7 @@ export function CreateIssueDialog({
         </div>
         <div className="flex items-center gap-3 border-t border-line px-5 py-3">
           <label className="ml-auto flex cursor-pointer items-center gap-2 text-xs text-muted select-none">
-            <span
-              className={cx(
-                "relative h-4 w-7 rounded-full transition-colors",
-                createMore ? "bg-accent" : "bg-line",
-              )}
-            >
-              <span
-                className={cx(
-                  "absolute top-0.5 size-3 rounded-full bg-white transition-all",
-                  createMore ? "left-3.5" : "left-0.5",
-                )}
-              />
-            </span>
-            <input
-              type="checkbox"
-              className="sr-only"
-              checked={createMore}
-              onChange={(e) => setCreateMore(e.target.checked)}
-            />
+            <Toggle checked={createMore} onChange={setCreateMore} />
             Create more
           </label>
           <Button type="submit" variant="primary" disabled={!title.trim()}>

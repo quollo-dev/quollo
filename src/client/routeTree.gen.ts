@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as WsRouteImport } from './routes/$ws'
 import { Route as WsIndexRouteImport } from './routes/$ws.index'
+import { Route as WsSettingsRouteImport } from './routes/$ws.settings'
+import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as WsIssueKeyRouteImport } from './routes/$ws.issue.$key'
 
 const IndexRoute = IndexRouteImport.update({
@@ -29,6 +31,16 @@ const WsIndexRoute = WsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => WsRoute,
 } as any)
+const WsSettingsRoute = WsSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => WsRoute,
+} as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WsIssueKeyRoute = WsIssueKeyRouteImport.update({
   id: '/issue/$key',
   path: '/issue/$key',
@@ -38,11 +50,15 @@ const WsIssueKeyRoute = WsIssueKeyRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$ws': typeof WsRouteWithChildren
+  '/$ws/settings': typeof WsSettingsRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/$ws/': typeof WsIndexRoute
   '/$ws/issue/$key': typeof WsIssueKeyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/$ws/settings': typeof WsSettingsRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/$ws': typeof WsIndexRoute
   '/$ws/issue/$key': typeof WsIssueKeyRoute
 }
@@ -50,20 +66,36 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$ws': typeof WsRouteWithChildren
+  '/$ws/settings': typeof WsSettingsRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/$ws/': typeof WsIndexRoute
   '/$ws/issue/$key': typeof WsIssueKeyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/$ws' | '/$ws/' | '/$ws/issue/$key'
+  fullPaths:
+    | '/'
+    | '/$ws'
+    | '/$ws/settings'
+    | '/invite/$token'
+    | '/$ws/'
+    | '/$ws/issue/$key'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/$ws' | '/$ws/issue/$key'
-  id: '__root__' | '/' | '/$ws' | '/$ws/' | '/$ws/issue/$key'
+  to: '/' | '/$ws/settings' | '/invite/$token' | '/$ws' | '/$ws/issue/$key'
+  id:
+    | '__root__'
+    | '/'
+    | '/$ws'
+    | '/$ws/settings'
+    | '/invite/$token'
+    | '/$ws/'
+    | '/$ws/issue/$key'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   WsRoute: typeof WsRouteWithChildren
+  InviteTokenRoute: typeof InviteTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -89,6 +121,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WsIndexRouteImport
       parentRoute: typeof WsRoute
     }
+    '/$ws/settings': {
+      id: '/$ws/settings'
+      path: '/settings'
+      fullPath: '/$ws/settings'
+      preLoaderRoute: typeof WsSettingsRouteImport
+      parentRoute: typeof WsRoute
+    }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/$ws/issue/$key': {
       id: '/$ws/issue/$key'
       path: '/issue/$key'
@@ -100,11 +146,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface WsRouteChildren {
+  WsSettingsRoute: typeof WsSettingsRoute
   WsIndexRoute: typeof WsIndexRoute
   WsIssueKeyRoute: typeof WsIssueKeyRoute
 }
 
 const WsRouteChildren: WsRouteChildren = {
+  WsSettingsRoute: WsSettingsRoute,
   WsIndexRoute: WsIndexRoute,
   WsIssueKeyRoute: WsIssueKeyRoute,
 }
@@ -114,6 +162,7 @@ const WsRouteWithChildren = WsRoute._addFileChildren(WsRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   WsRoute: WsRouteWithChildren,
+  InviteTokenRoute: InviteTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

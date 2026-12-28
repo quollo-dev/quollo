@@ -23,6 +23,11 @@ export const PRIORITY_LABEL: Record<Priority, string> = {
 
 export const ROLES = ["readonly", "user", "admin"] as const;
 export type Role = (typeof ROLES)[number];
+export const ROLE_LABEL: Record<Role, string> = {
+  readonly: "Read-only",
+  user: "User",
+  admin: "Admin",
+};
 
 /**
  * WebSocket close codes the workspace sends. AgentClient treats every 4000–4999 code as final and
@@ -55,7 +60,13 @@ export type RelationType = (typeof RELATION_TYPES)[number];
 
 // ---- Rows as they travel to clients ----
 
-export type Member = { id: string; name: string; avatarUrl: string | null };
+export type Member = {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  /** Left the workspace: still named on old issues and comments, but can't be assigned. */
+  removed: boolean;
+};
 
 export type Project = {
   id: string;
@@ -135,6 +146,21 @@ export type ChangeMessage = { type: "quollo:changes"; changes: Change[] };
 
 export type Actor = { userId: string; role: Role; name: string; avatarUrl: string | null };
 
+// ---- Settings (over /api, from the directory) ----
+
+export type MemberWithRole = {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  role: Role;
+};
+/** An open invite link: whoever opens `/invite/<token>` before `expiresAt` can join as `role`. */
+export type Invite = { token: string; role: Role; expiresAt: number };
+/** What an invite link leads to. `memberOf`: the workspace's slug, when the viewer is in it already. */
+export type InvitePreview = { name: string; role: Role; memberOf: string | null };
+/** An MCP client connected as the user. */
+export type ConnectedAgent = { id: string; name: string; connectedAt: number };
+
 // ---- Inputs (shared by WebSocket RPC, MCP tools and the UI) ----
 
 export const projectKeySchema = z
@@ -165,8 +191,23 @@ export function suggestProjectKey(name: string): string | null {
 /** `suggestProjectKey`, or ISS when the name gives none: for callers that can't ask the user. */
 export const deriveProjectKey = (name: string): string => suggestProjectKey(name) ?? "ISS";
 
-/** Top-level paths the Worker serves itself (wrangler.jsonc `run_worker_first`): never workspace URLs. */
-const RESERVED_SLUGS = new Set(["api", "auth", "mcp", "authorize", "oauth", "agents"]);
+/** The URL of every visitor's own demo workspace. */
+export const DEMO_SLUG = "demo";
+
+/**
+ * Never workspace URLs: top-level paths the Worker serves itself (wrangler.jsonc
+ * `run_worker_first`), invite links, and the demo.
+ */
+const RESERVED_SLUGS = new Set([
+  "api",
+  "auth",
+  "mcp",
+  "authorize",
+  "oauth",
+  "agents",
+  "invite",
+  DEMO_SLUG,
+]);
 
 /** A workspace's URL segment: /acme-corp. Unique across the whole instance. */
 export const workspaceSlugSchema = z
@@ -194,6 +235,25 @@ export const createProjectInput = z.object({
   key: projectKeySchema,
   name: z.string().trim().min(1).max(100),
   backlogEnabled: z.boolean().default(true),
+});
+
+export const updateProjectInput = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(100).optional(),
+  /** Turning Backlog off moves the project's Backlog issues to Todo. */
+  backlogEnabled: z.boolean().optional(),
+});
+
+export const workspaceNameSchema = z.string().trim().min(1).max(80);
+
+/** How long an invite link can last, in hours. */
+export const INVITE_HOURS = [1, 12, 168] as const;
+export type InviteHours = (typeof INVITE_HOURS)[number];
+export const DEFAULT_INVITE_HOURS: InviteHours = 12;
+
+export const createInviteInput = z.object({
+  role: z.enum(ROLES).default("user"),
+  hours: z.union(INVITE_HOURS.map((h) => z.literal(h))).default(DEFAULT_INVITE_HOURS),
 });
 
 /** Field sizes: Jira's 255-character titles, GitHub's 65,536-character descriptions. */
@@ -342,6 +402,7 @@ export type ImportIssuesInput = z.input<typeof importIssuesInput>;
 export type ImportedIssue = { ref: string; key: string; created: boolean };
 
 export type CreateProjectInput = z.input<typeof createProjectInput>;
+export type UpdateProjectInput = z.input<typeof updateProjectInput>;
 export type CreateIssueInput = z.input<typeof createIssueInput>;
 export type UpdateIssueInput = z.input<typeof updateIssueInput>;
 export type AddCommentInput = z.input<typeof addCommentInput>;

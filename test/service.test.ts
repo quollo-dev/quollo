@@ -596,8 +596,12 @@ describe("role table", () => {
     findIssues: null,
     commentsPage: null,
     issueKeys: null,
+    isRemoved: null,
     ensureMember: null,
+    // Takes no actor: the Worker checks the caller is an admin (settings.ts).
+    removeMember: null,
     createProject: "admin",
+    updateProject: "admin",
     createIssue: "user",
     updateIssue: "user",
     addComment: "user",
@@ -878,5 +882,67 @@ describe("import", () => {
         ]),
       ),
     ).toMatch(/twice/);
+  });
+});
+
+describe("project settings", () => {
+  it("renames a project and leaves its key and issues alone", async () => {
+    const { withService } = await workspace();
+    const { project } = await withService((svc) =>
+      svc.createProject(admin, { key: "REN", name: "Old" }),
+    );
+    const { project: renamed, changes } = await withService((svc) =>
+      svc.updateProject(admin, { id: project.id, name: " New " }),
+    );
+    expect(renamed).toEqual({ ...project, name: "New" });
+    expect(changes.map((c) => c.entity)).toEqual(["project"]);
+  });
+
+  it("moves only that project's Backlog issues to Todo when Backlog is turned off", async () => {
+    const { withService } = await workspace();
+    await withService((svc) => {
+      svc.ensureMember(admin);
+      const a = svc.createProject(admin, { key: "AAA", name: "A" }).project;
+      const b = svc.createProject(admin, { key: "BBB", name: "B" }).project;
+      for (const p of [a, b]) {
+        svc.createIssue(admin, { projectId: p.id, title: "later" });
+        svc.createIssue(admin, { projectId: p.id, title: "finished", status: "done" });
+      }
+      const { changes } = svc.updateProject(admin, { id: a.id, backlogEnabled: false });
+      expect(changes.map((c) => c.entity)).toEqual(["project", "issue"]);
+      expect(svc.getIssue("AAA-1").status).toBe("todo");
+      expect(svc.getIssue("AAA-2").status).toBe("done");
+      expect(svc.getIssue("BBB-1").status).toBe("backlog");
+      // On again: nothing moves back.
+      expect(svc.updateProject(admin, { id: a.id, backlogEnabled: true }).changes).toHaveLength(1);
+      expect(svc.getIssue("AAA-1").status).toBe("todo");
+    });
+  });
+});
+
+describe("removed members", () => {
+  it("keep their issues and name, can't be assigned, and are back once they rejoin", async () => {
+    const { withService } = await workspace();
+    await withService((svc) => {
+      const gone = actor("user", "u-gone");
+      svc.ensureMember(admin);
+      svc.ensureMember(gone);
+      const { project } = svc.createProject(admin, { key: "MEM", name: "M" });
+      svc.createIssue(admin, { projectId: project.id, title: "theirs", assigneeId: "u-gone" });
+      expect(svc.removeMember("u-gone")).toHaveLength(1);
+      expect(svc.removeMember("u-gone")).toEqual([]);
+
+      const row = svc.snapshot().members.find((m) => m.id === "u-gone");
+      expect(row).toMatchObject({ name: "u-gone", removed: true });
+      expect(svc.getIssue("MEM-1").assigneeId).toBe("u-gone");
+      // Editing their old issue still works; giving them another doesn't.
+      svc.updateIssue(admin, { id: "MEM-1", title: "renamed" });
+      const assign = () =>
+        svc.createIssue(admin, { projectId: project.id, title: "new", assigneeId: "u-gone" });
+      expect(assign).toThrow(/not a member/);
+
+      expect(svc.ensureMember(gone)).toHaveLength(1);
+      expect(assign().issue.assigneeId).toBe("u-gone");
+    });
   });
 });

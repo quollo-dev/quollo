@@ -2,6 +2,8 @@
 
 The no bullshit, minimal Jira/Linear replacement. Free & Hosted. https://quollo.dev
 
+[Try the demo](https://quollo.dev/demo), no sign-up needed.
+
 Just what you need to track work:
 
 - Issues with status, priority, assignee, due date, labels and subtasks
@@ -29,7 +31,7 @@ pnpm wrangler d1 migrations apply quollo-directory --local
 pnpm dev
 ```
 
-Open http://localhost:5173 and use dev login.
+Open http://localhost:5173, choose Sign in and use dev login.
 
 `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm fmt` before sending changes.
 
@@ -37,7 +39,7 @@ Open http://localhost:5173 and use dev login.
 
 Cloudflare Workers, one Durable Object (SQLite) per workspace, D1 for accounts, React SPA.
 
-Under 10k lines of code (tests aside).
+About 10k lines of code (tests aside).
 
 ## License
 

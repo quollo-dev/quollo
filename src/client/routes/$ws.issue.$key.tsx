@@ -1,7 +1,7 @@
 import { eq } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Check, Copy, Ellipsis, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, Ellipsis, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import {
   MAX_COMMENT,
@@ -29,7 +29,17 @@ import {
 import { Menu } from "../components/menu";
 import { Markdown } from "../components/markdown";
 import { reportFailure } from "../components/toast";
-import { Avatar, Button, Kbd, MOD, Spinner, Textarea, cx, timeAgo } from "../components/ui";
+import {
+  Avatar,
+  Button,
+  CopyButton,
+  Kbd,
+  MOD,
+  Spinner,
+  Textarea,
+  cx,
+  timeAgo,
+} from "../components/ui";
 import { useHotkey } from "../lib/hotkeys";
 import {
   addRelation,
@@ -147,7 +157,7 @@ function IssueDetail() {
           </>
         )}
         <span className="font-medium">{issue.key}</span>
-        <CopyKey value={issue.key} />
+        <CopyButton value={issue.key} title="Copy ID" />
         {canWrite && (
           <span className="ml-auto">
             <Menu<"delete">
@@ -453,24 +463,6 @@ function Prop({ label, children }: { label: string; children: React.ReactNode })
       <span className="text-[11px] font-medium text-faint">{label}</span>
       {children}
     </div>
-  );
-}
-
-function CopyKey({ value }: { value: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      type="button"
-      title="Copy ID"
-      className="rounded p-1 text-faint hover:bg-hover hover:text-fg"
-      onClick={async () => {
-        await navigator.clipboard.writeText(value);
-        setDone(true);
-        setTimeout(() => setDone(false), 1200);
-      }}
-    >
-      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-    </button>
   );
 }
 

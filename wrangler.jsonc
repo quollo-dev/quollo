@@ -52,6 +52,9 @@
     // Per IP: OAuth client registrations, each a KV write kept for 90 days. Periods can only be
     // 10 or 60 seconds; a real client registers once.
     { "name": "REGISTER_LIMITER", "namespace_id": "1005", "simple": { "limit": 3, "period": 60 } },
+    // Per IP: demo workspaces, each a Durable Object filled with sample issues. A visitor needs one
+    // a day (their cookie reuses it); several people can share an address.
+    { "name": "DEMO_LIMITER", "namespace_id": "1006", "simple": { "limit": 5, "period": 60 } },
     // Per user: /mcp requests (agents loop; Linear allows OAuth apps ~83/min).
     { "name": "MCP_LIMITER", "namespace_id": "1004", "simple": { "limit": 100, "period": 60 } },
   ],

@@ -67,13 +67,18 @@ async function resolveAssignee(
   run: <T>(op: WorkspaceOp) => Promise<T>,
   me: string,
   value: string | null | undefined,
+  /** Also find people who left: they keep their issues, but can't be given more. */
+  includeRemoved = false,
 ): Promise<string | null | undefined> {
   if (value === undefined || value === null) return value;
   if (value.toLowerCase() === "me") return me;
-  const members = await run<Member[]>({ op: "listMembers" });
+  const all = await run<Member[]>({ op: "listMembers" });
+  const members = all.filter((m) => !m.removed);
+  // Current members first, for a name shared with someone who left.
+  const candidates = includeRemoved ? [...members, ...all.filter((m) => m.removed)] : members;
   const match =
-    members.find((m) => m.id === value) ??
-    members.find((m) => m.name.toLowerCase() === value.toLowerCase());
+    candidates.find((m) => m.id === value) ??
+    candidates.find((m) => m.name.toLowerCase() === value.toLowerCase());
   if (!match)
     throw new ToolError(`No member "${value}". Members: ${members.map((m) => m.name).join(", ")}`);
   return match.id;
@@ -254,7 +259,7 @@ function createServer(env: Env, userId: string) {
       ]);
       return {
         projects: projects.map((p) => ({ key: p.key, name: p.name })),
-        members: members.map((m) => ({ name: m.name })),
+        members: members.filter((m) => !m.removed).map((m) => ({ name: m.name })),
         labels: labels.map((l) => ({ name: l.name, color: l.color })),
       };
     },
@@ -327,7 +332,7 @@ function createServer(env: Env, userId: string) {
     },
     async (a) => {
       const { run, actor } = await workspace(a.workspace);
-      const assigneeId = await resolveAssignee(run, actor.userId, a.assignee);
+      const assigneeId = await resolveAssignee(run, actor.userId, a.assignee, true);
       const projectId = a.project ? (await requireProject(run, a.project)).id : undefined;
       const offset = Number(a.cursor ?? 0);
       const { issues, total, totalCapped, hasMore } = await run<IssuePage>({

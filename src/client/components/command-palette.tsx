@@ -2,7 +2,7 @@ import { ilike, or } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { useNavigate } from "@tanstack/react-router";
 import { Command } from "cmdk";
-import { Columns3, Inbox, LayoutList, Moon, Plus, Search, User } from "lucide-react";
+import { Bot, Columns3, Inbox, LayoutList, Moon, Plus, Search, Settings, User } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Issue } from "../../shared/model";
 import { toggleTheme } from "../lib/theme";
@@ -17,11 +17,13 @@ import { Overlay } from "./create-issue";
 export function CommandPalette({
   onClose,
   onCreate,
+  onConnect,
 }: {
   onClose: () => void;
   onCreate: () => void;
+  onConnect: () => void;
 }) {
-  const { sync, workspace } = useWorkspace();
+  const { sync, workspace, demo } = useWorkspace();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const q = query.toLowerCase().trim();
@@ -127,6 +129,17 @@ export function CommandPalette({
                   go(() => void navigate({ to: "/$ws", params: { ws }, search: { view: "board" } }))
                 }
               />
+              {/* An agent signs in as a real user, so it can't reach a demo. */}
+              {!demo && (
+                <Item icon={<Bot />} label="Connect your agent" onSelect={() => go(onConnect)} />
+              )}
+              {!demo && (
+                <Item
+                  icon={<Settings />}
+                  label="Settings"
+                  onSelect={() => go(() => void navigate({ to: "/$ws/settings", params: { ws } }))}
+                />
+              )}
               <Item
                 icon={<Moon />}
                 label="Toggle light / dark theme"

@@ -19,7 +19,7 @@ import type { Change, Entity, EntityRow } from "../../shared/model";
  */
 
 /** Bump whenever a row shape in shared/model changes: an older cache is then dropped. */
-const CACHE_SCHEMA = 1;
+const CACHE_SCHEMA = 2;
 const PREFIX = "quollo:";
 const ENTITIES = ["project", "issue", "member", "comment", "label", "relation"] as const;
 const META = "meta";
@@ -164,15 +164,17 @@ export async function clearAllCaches() {
   );
 }
 
-/** Delete `userId`'s caches of workspaces not in `keep` (membership revoked, workspace gone). */
+/**
+ * Delete every cache but `userId`'s of the workspaces in `keep`: membership revoked, workspace
+ * gone, or left by someone else (a session that ended while a demo is open, a demo since left).
+ */
 export async function pruneCaches(userId: string, keep: string[]) {
   if (!supported() || !indexedDB.databases) return;
-  const mine = `${PREFIX}${userId}:`;
-  const keepNames = new Set(keep.map((id) => mine + id));
+  const keepNames = new Set(keep.map((id) => `${PREFIX}${userId}:${id}`));
   const dbs = await indexedDB.databases().catch(() => []);
   await Promise.all(
     dbs
-      .filter((d) => d.name?.startsWith(mine) && !keepNames.has(d.name))
+      .filter((d) => d.name?.startsWith(PREFIX) && !keepNames.has(d.name))
       .map((d) => deleteDatabase(d.name!).catch(() => {})),
   );
 }

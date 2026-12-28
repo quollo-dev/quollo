@@ -25,13 +25,12 @@ import {
   type Project,
   type Status,
 } from "../../shared/model";
-import { ConfirmDialog } from "../components/confirm";
+import { DeleteProjectDialog } from "../components/delete-project";
 import { PriorityIcon, StatusIcon } from "../components/icons";
 import { IssueBoard, IssueList } from "../components/issue-views";
 import { LabelDot, ProjectBadge } from "../components/issue-fields";
 import { FilterFieldMenu, FilterMenu, type FilterField } from "../components/filter-menu";
 import { Menu } from "../components/menu";
-import { toast } from "../components/toast";
 import { Avatar, Button, Kbd, Spinner, chord, cx } from "../components/ui";
 import { useWorkspace } from "../sync/use-workspace";
 
@@ -193,11 +192,7 @@ function IssuesPage() {
         <h1 className="text-[14px] font-semibold">{title}</h1>
         <span className="text-[12px] text-faint">{isReady ? visible.length : ""}</span>
         {project && workspace.role === "admin" && (
-          <ProjectActions
-            project={project}
-            onDeleted={() => set({ project: undefined })}
-            deleteProject={(id) => sync.deleteProject(id)}
-          />
+          <ProjectActions project={project} onDeleted={() => set({ project: undefined })} />
         )}
         <div className="ml-auto flex items-center gap-1.5">
           <div className="relative">
@@ -402,11 +397,7 @@ function FilterChip({ field, clear }: { field: FilterField; clear: () => void })
 }
 
 /** The "⋯" menu in a project's header. Admin only. */
-function ProjectActions(props: {
-  project: Project;
-  deleteProject: (id: string) => Promise<unknown>;
-  onDeleted: () => void;
-}) {
+function ProjectActions(props: { project: Project; onDeleted: () => void }) {
   const [confirming, setConfirming] = useState(false);
   return (
     <>
@@ -428,20 +419,9 @@ function ProjectActions(props: {
         )}
       />
       {confirming && (
-        <ConfirmDialog
-          title={`Delete project ${props.project.name}?`}
-          body="This permanently deletes the project and every issue in it, with their comments. It cannot be undone."
-          confirmLabel="Delete project"
-          typeToConfirm={props.project.key}
-          onConfirm={async () => {
-            try {
-              await props.deleteProject(props.project.id);
-              toast(`Deleted project ${props.project.key}`);
-              props.onDeleted();
-            } catch (e) {
-              toast((e as Error).message, "error");
-            }
-          }}
+        <DeleteProjectDialog
+          project={props.project}
+          onDeleted={props.onDeleted}
           onClose={() => setConfirming(false)}
         />
       )}

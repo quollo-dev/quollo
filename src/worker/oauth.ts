@@ -7,6 +7,7 @@ import {
   type OAuthHelpers,
   OAuthResourceServer,
 } from "@cloudflare/workers-oauth-provider";
+import type { ConnectedAgent } from "../shared/model";
 import { readSession } from "./auth";
 import { getUser } from "./directory";
 import { capBody, clientIp, limited, tooLarge } from "./limits";
@@ -22,17 +23,15 @@ export type McpProps = { userId: string };
 
 export const MCP_SCOPE = "mcp";
 
-/** Connected apps one user may have. quollo has no screen to revoke them, so the oldest go. */
+/** Kept on each grant, for the settings page to name the client. */
+type GrantMetadata = { clientName?: string };
+
+/** Connected apps one user may have. Connecting another disconnects the oldest. */
 export const MAX_GRANTS_PER_USER = 20;
 
-/**
- * Revokes `userId`'s oldest grants beyond `MAX_GRANTS_PER_USER`. Runs after a new grant is made,
- * so a consent that fails never costs an older app its connection.
- */
-export async function trimGrants(
-  oauth: Pick<OAuthHelpers, "listUserGrants" | "revokeGrant">,
-  userId: string,
-): Promise<void> {
+type Grants = Pick<OAuthHelpers, "listUserGrants" | "revokeGrant">;
+
+async function allGrants(oauth: Grants, userId: string) {
   const grants = [];
   let cursor: string | undefined;
   do {
@@ -40,6 +39,37 @@ export async function trimGrants(
     grants.push(...listed.items);
     cursor = listed.cursor;
   } while (cursor);
+  return grants;
+}
+
+/** The MCP clients connected as `userId`, newest first. */
+export async function listAgents(env: Env, userId: string): Promise<ConnectedAgent[]> {
+  const oauth = servers(env).authorization.getOAuthApi(env);
+  const grants = await allGrants(oauth, userId);
+  const agents = await Promise.all(
+    grants.map(async (g) => {
+      // Grants made before the name was kept on them: ask the client's registration, if any is left.
+      const name =
+        (g.metadata as GrantMetadata | null)?.clientName ??
+        (await oauth.lookupClient(g.clientId).catch(() => null))?.clientName ??
+        "Unknown app";
+      return { id: g.id, name, connectedAt: g.createdAt * 1000 };
+    }),
+  );
+  return agents.toSorted((a, b) => b.connectedAt - a.connectedAt);
+}
+
+/** Disconnects one of `userId`'s own MCP clients; another user's grant id does nothing. */
+export async function revokeAgent(env: Env, userId: string, grantId: string): Promise<void> {
+  await servers(env).authorization.getOAuthApi(env).revokeGrant(grantId, userId);
+}
+
+/**
+ * Revokes `userId`'s oldest grants beyond `MAX_GRANTS_PER_USER`. Runs after a new grant is made,
+ * so a consent that fails never costs an older app its connection.
+ */
+export async function trimGrants(oauth: Grants, userId: string): Promise<void> {
+  const grants = await allGrants(oauth, userId);
   const excess = grants.length - MAX_GRANTS_PER_USER;
   if (excess <= 0) return;
   grants.sort((a, b) => a.createdAt - b.createdAt);
@@ -177,10 +207,11 @@ async function decideConsent(request: Request, env: Env, secret: string): Promis
   if (form.get("user") !== userId)
     return page("Account changed", "Start connecting again from your app.", 409);
   const approved = await oauth.approveConsent(request, handle);
+  const { clientName } = await oauth.describeConsent(approved.request);
   const { redirectTo } = await oauth.completeAuthorization({
     request: approved.request,
     userId,
-    metadata: {},
+    metadata: { clientName } satisfies GrantMetadata,
     // A client that names no scope (allowed by OAuth) gets the one /mcp requires.
     scope: approved.request.scope.length > 0 ? approved.request.scope : [MCP_SCOPE],
     props: { userId } satisfies McpProps,

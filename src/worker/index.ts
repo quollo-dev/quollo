@@ -2,15 +2,18 @@ import { getAgentByName, routeAgentRequest } from "agents";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { workspaceSlugSchema } from "../shared/model";
+import { workspaceNameSchema, workspaceSlugSchema } from "../shared/model";
 import { ACTOR_HEADER, encodeActor } from "./actor";
 import {
   clearSessionCookie,
+  createDemoCookie,
   createSessionCookie,
   isSameOrigin,
   isSecure,
+  readDemo,
   readSession,
 } from "./auth";
+import { DEMO_ACTOR, DEMO_TTL_MS, demoMe } from "./demo";
 import {
   bumpSessionVersion,
   getUser,
@@ -23,6 +26,7 @@ import { MAX_BODY_BYTES, clientIp, limited } from "./limits";
 import { enabledProviders, loginRoutes } from "./login";
 import { handleOAuth } from "./oauth";
 import { createWorkspaceWithProject, ensureFirstWorkspace, isSlugTaken } from "./onboarding";
+import { settings } from "./settings";
 
 export { WorkspaceAgent } from "./workspace";
 
@@ -111,9 +115,32 @@ api.post("/logout", async (c) => {
   return c.json({ ok: true });
 });
 
+/** Starts a demo: a private workspace full of sample issues, for a visitor with no account. */
+api.post("/demo", async (c) => {
+  const current = await readDemo(secret(c.env), c.req.raw);
+  if (current) return c.json(demoMe(current));
+  const tooMany = await limited(c.env.DEMO_LIMITER, clientIp(c.req.raw));
+  if (tooMany) return tooMany;
+  // Not in the directory: the signed cookie alone says whose it is, and both expire together.
+  const workspaceId = `demo-${crypto.randomUUID()}`;
+  const expiresAt = Date.now() + DEMO_TTL_MS;
+  await (await getAgentByName(c.env.Workspace, workspaceId)).startDemo(expiresAt);
+  const cookie = await createDemoCookie(
+    secret(c.env),
+    { workspaceId, expiresAt },
+    isSecure(c.req.raw),
+  );
+  c.header("Set-Cookie", cookie);
+  return c.json(demoMe(workspaceId));
+});
+
 api.use("*", async (c, next) => {
   const userId = await readSession(secret(c.env), c.req.raw, c.env.DIRECTORY);
-  if (!userId) return c.json({ error: "unauthenticated" }, 401);
+  if (!userId) {
+    // A demo visitor has no account: /me is the only thing here they may ask.
+    const demo = c.req.path === "/api/me" ? await readDemo(secret(c.env), c.req.raw) : null;
+    return demo ? c.json(demoMe(demo)) : c.json({ error: "unauthenticated" }, 401);
+  }
   const tooMany = await limited(c.env.API_LIMITER, `user:${userId}`);
   if (tooMany) return tooMany;
   c.set("userId", userId);
@@ -143,7 +170,7 @@ api.get("/workspaces/available", async (c) => {
 api.post("/workspaces", async (c) => {
   const body = z
     .object({
-      name: z.string().trim().min(1).max(80),
+      name: workspaceNameSchema,
       slug: workspaceSlugSchema,
     })
     .safeParse(await c.req.json().catch(() => ({})));
@@ -158,6 +185,8 @@ api.post("/workspaces", async (c) => {
     throw e;
   }
 });
+
+api.route("/", settings);
 
 export default {
   async fetch(request, env, ctx) {
@@ -181,10 +210,15 @@ export default {
       // Cross-site WebSocket hijacking: the handshake carries cookies but no CORS check.
       if (!isSameOrigin(req)) return new Response("Forbidden", { status: 403 });
       const userId = await readSession(secret(env), req, env.DIRECTORY);
-      if (!userId) return new Response("Unauthorized", { status: 401 });
-      const tooMany = await limited(env.API_LIMITER, `user:${userId}`);
+      const demo = userId ? null : await readDemo(secret(env), req);
+      if (!userId && !demo) return new Response("Unauthorized", { status: 401 });
+      const tooMany = await limited(env.API_LIMITER, userId ? `user:${userId}` : `demo:${demo}`);
       if (tooMany) return tooMany;
-      const actor = await resolveActor(env.DIRECTORY, userId, route.name);
+      const actor = userId
+        ? await resolveActor(env.DIRECTORY, userId, route.name)
+        : demo === route.name
+          ? DEMO_ACTOR
+          : null;
       if (!actor) return new Response("Forbidden", { status: 403 });
       const forwarded = new Request(req);
       // The SDK trusts its own internal headers (`x-cf-agents-subagent-url` routes a socket into a

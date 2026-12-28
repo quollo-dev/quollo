@@ -1,19 +1,20 @@
 import { count, eq, inArray, not } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ChevronDown,
   Columns3,
   LayoutList,
-  LogOut,
+  LogIn,
   Moon,
   Plus,
   Search,
+  Settings,
   Sun,
   User,
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
-import { api } from "../api";
+import { ROLE_LABEL } from "../../shared/model";
 import { toggleTheme, useTheme } from "../lib/theme";
 import { useConnectionStatus, useWorkspace } from "../sync/use-workspace";
 import { ProjectBadge } from "./issue-fields";
@@ -21,18 +22,18 @@ import { Menu } from "./menu";
 import { Avatar, Kbd, chord, cx } from "./ui";
 
 export function Sidebar() {
-  const { sync, workspace, workspaces, me, openCreate, openPalette, openNewProject } =
+  const { sync, workspace, workspaces, me, demo, openCreate, openPalette, openNewProject } =
     useWorkspace();
   const status = useConnectionStatus(sync);
   const theme = useTheme();
-  const router = useRouter();
   const navigate = useNavigate();
   const search: { assignee?: string | string[]; view?: string; project?: string } = useSearch({
     strict: false,
   });
   // The list route parses `assignee` into an array; "My issues" is exactly ["me"].
   const myIssues = [search.assignee].flat().join() === "me";
-  const onList = router.state.location.pathname === `/${workspace.slug}`;
+  const { pathname } = useLocation();
+  const onList = pathname === `/${workspace.slug}`;
   const { data: projects = [] } = useLiveQuery(() => sync.projects);
   // Counts are aggregated live queries: an issue changing updates one number, not a rescan.
   const { data: mine } = useLiveQuery({
@@ -99,7 +100,7 @@ export function Sidebar() {
             })),
             {
               value: "__new",
-              label: "Create or join workspace…",
+              label: "Create workspace…",
               icon: <Plus className="size-4 text-muted" />,
             },
           ]}
@@ -236,12 +237,23 @@ export function Sidebar() {
             )}
           >
             {status === "online"
-              ? workspace.role.charAt(0).toUpperCase() + workspace.role.slice(1)
+              ? ROLE_LABEL[workspace.role]
               : status === "offline"
                 ? "Reconnecting…"
                 : "Connecting…"}
           </div>
         </div>
+        {!demo && (
+          <Link
+            to="/$ws/settings"
+            params={{ ws }}
+            title="Settings"
+            className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
+            activeProps={{ className: "text-fg!" }}
+          >
+            <Settings className="size-3.5" />
+          </Link>
+        )}
         <button
           type="button"
           title="Toggle theme"
@@ -250,18 +262,16 @@ export function Sidebar() {
         >
           {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
         </button>
-        <button
-          type="button"
-          title="Sign out"
-          onClick={async () => {
-            await api.logout();
-            await router.invalidate();
-            await navigate({ to: "/" });
-          }}
-          className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
-        >
-          <LogOut className="size-3.5" />
-        </button>
+        {demo && (
+          <Link
+            to="/"
+            search={{ pick: true }}
+            title="Sign in"
+            className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-fg"
+          >
+            <LogIn className="size-3.5" />
+          </Link>
+        )}
       </div>
     </aside>
   );

@@ -17,6 +17,8 @@ import {
 import migrations from "./db/migrations/migrations.js";
 import * as schema from "./db/schema";
 import { ACTOR_HEADER, decodeActor } from "./actor";
+import { DEMO_DELETE_GRACE_MS, seedDemo } from "./demo";
+import { resolveActor } from "./directory";
 import { TokenBucket } from "./limits";
 import { type IssueFilter, ServiceError, WorkspaceService } from "./service/workspace-service";
 
@@ -104,7 +106,27 @@ export class WorkspaceAgent extends Agent<Env> {
       return;
     }
     connection.setState({ actor, connectedAt: Date.now() } satisfies ConnState);
+    if (!this.#service.isRemoved(actor.userId)) {
+      this.publish(this.#service.ensureMember(actor));
+      return;
+    }
+    void this.#readmit(actor).then(
+      (member) => member || connection.close(CLOSE_REVOKED, "membership revoked"),
+      (e: unknown) => {
+        console.error("workspace: checking a returning member failed", e);
+        connection.close(CLOSE_REAUTHENTICATE, "reauthenticate");
+      },
+    );
+  }
+
+  /**
+   * For someone marked as gone: they joined again, or this request was let in just before they were
+   * removed. The directory says which; only the first makes them a member here again.
+   */
+  async #readmit(actor: Actor): Promise<boolean> {
+    if (!(await resolveActor(this.env.DIRECTORY, actor.userId, this.name))) return false;
     this.publish(this.#service.ensureMember(actor));
+    return true;
   }
 
   // ---------- WebSocket RPC (browser) ----------
@@ -139,6 +161,12 @@ export class WorkspaceAgent extends Agent<Env> {
   @callable()
   createProject(input: unknown) {
     const { project, changes } = this.#service.createProject(this.connActor(), input);
+    return { project, version: this.publish(changes) };
+  }
+
+  @callable()
+  updateProject(input: unknown) {
+    const { project, changes } = this.#service.updateProject(this.connActor(), input);
     return { project, version: this.publish(changes) };
   }
 
@@ -223,6 +251,26 @@ export class WorkspaceAgent extends Agent<Env> {
     return closed;
   }
 
+  /** After `userId`'s membership is deleted in D1: ends their sockets and marks them as gone. */
+  removeMember(userId: string): void {
+    this.reauthorize(userId, true);
+    this.publish(this.#service.removeMember(userId));
+  }
+
+  /**
+   * After the workspace is deleted in D1: ends every socket and wipes all storage. The wipe is
+   * scheduled, not run here, because it aborts this object (and so the call); alarms also retry.
+   */
+  async deleteWorkspace(): Promise<void> {
+    await this.schedule(new Date(), "wipe");
+    for (const conn of this.getConnections()) conn.close(CLOSE_REVOKED, "workspace deleted");
+  }
+
+  /** Runs from the schedule above. */
+  async wipe(): Promise<void> {
+    await this.destroy();
+  }
+
   /**
    * Runs `req` as `actor`. Expected failures (`ServiceError`: forbidden, not found, invalid…) come
    * back as `{ error }`, since error classes don't survive RPC; anything else is a real fault.
@@ -238,7 +286,9 @@ export class WorkspaceAgent extends Agent<Env> {
 
   async #run(actor: Actor, req: WorkspaceOp): Promise<unknown> {
     const svc = this.#service;
-    this.publish(svc.ensureMember(actor));
+    if (!svc.isRemoved(actor.userId)) this.publish(svc.ensureMember(actor));
+    else if (!(await this.#readmit(actor)))
+      throw new ServiceError("forbidden", "You are no longer a member of this workspace");
     switch (req.op) {
       case "listProjects":
         return svc.listProjects();
@@ -308,6 +358,20 @@ export class WorkspaceAgent extends Agent<Env> {
       case "importIssues":
         return this.publishResult(svc.importIssues(actor, req.input));
     }
+  }
+
+  /**
+   * Makes this new workspace a visitor's demo: fills it with sample issues, and deletes it soon
+   * after `expiresAt`, when their cookie stops working. The deletion is scheduled first, so a failed fill can't leave a demo behind.
+   */
+  async startDemo(expiresAt: number): Promise<void> {
+    await this.schedule(new Date(expiresAt + DEMO_DELETE_GRACE_MS), "expireDemo");
+    seedDemo(drizzle(this.ctx.storage, { schema }));
+  }
+
+  /** Runs from the schedule above. Closes every socket and deletes all storage. */
+  async expireDemo(): Promise<void> {
+    await this.destroy();
   }
 
   // ---------- internals ----------

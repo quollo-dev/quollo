@@ -1,20 +1,26 @@
 import { Link, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { ArrowRight, LogOut } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { suggestSlug } from "../../shared/model";
 import { api } from "../api";
+import { Landing } from "../components/landing";
+import { Shell } from "../components/shell";
 import { WorkspaceMark } from "../components/sidebar";
 import { Button, Input, cx } from "../components/ui";
 
 export const Route = createFileRoute("/")({
   // `next`: where to go once signed in, e.g. back to an MCP client's /authorize request.
   // `pick`: stay on this page (switching or creating a workspace) instead of opening the only one.
+  // Signed out, either one shows the sign-in screen instead of the landing page.
   validateSearch: z.object({ next: z.string().optional(), pick: z.boolean().optional() }),
   beforeLoad: ({ context, search }) => {
-    const only = context.me?.workspaces.length === 1 ? context.me.workspaces[0] : undefined;
+    // Trying the demo is not being signed in: this page is where they do that.
+    const me = context.me?.demo ? null : context.me;
+    const only = me?.workspaces.length === 1 ? me.workspaces[0] : undefined;
     if (only && !search.next && !search.pick)
       throw redirect({ to: "/$ws", params: { ws: only.slug } });
+    return { me };
   },
   component: Home,
 });
@@ -38,7 +44,9 @@ type Providers = { github: boolean; google: boolean; devLogin: boolean };
 
 function Home() {
   const { me } = Route.useRouteContext();
-  const next = safeNext(Route.useSearch().next);
+  const search = Route.useSearch();
+  const next = safeNext(search.next);
+  const landing = !me && !search.next && !search.pick;
   const router = useRouter();
   const [providers, setProviders] = useState<Providers | null>(null);
   const [name, setName] = useState("");
@@ -69,11 +77,13 @@ function Home() {
   }, [me, next]);
 
   useEffect(() => {
-    if (me) return;
+    if (me || landing) return;
     api.authProviders().then(setProviders, (e: Error) => setError(e.message));
-  }, [me]);
+  }, [me, landing]);
 
   if (me && next) return <Shell>{null}</Shell>;
+
+  if (landing) return <Landing />;
 
   if (!me) {
     const query = next ? `?next=${encodeURIComponent(next)}` : "";
@@ -182,7 +192,8 @@ function Home() {
         </div>
         {wsName.trim() && !slug && (
           <p className="text-[11px] text-red-400">
-            Use at least two letters or digits: the name gives the workspace its URL.
+            The name gives the workspace its URL, and this one is reserved or has fewer than two
+            letters or digits. Try another.
           </p>
         )}
         {slug && (
@@ -223,20 +234,4 @@ function useSlugAvailable(slug: string): boolean | undefined {
     };
   }, [slug]);
   return result?.slug === slug ? result.available : undefined;
-}
-
-function Shell({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex min-h-full items-center justify-center bg-panel p-6">
-      <div className="flex w-full max-w-sm flex-col gap-5">
-        {/* The mark's highlights are the paper showing through, so on dark it sits on a paper tile. */}
-        <img
-          src="/mark-light.svg"
-          alt="quollo"
-          className="mx-auto size-20 dark:rounded-2xl dark:bg-[#F5F3EF] dark:p-1.5"
-        />
-        {children}
-      </div>
-    </div>
-  );
 }

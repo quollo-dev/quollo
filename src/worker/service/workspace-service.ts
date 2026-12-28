@@ -45,6 +45,7 @@ import {
   relationInput,
   updateIssueInput,
   updateLabelInput,
+  updateProjectInput,
 } from "../../shared/model";
 import * as s from "../db/schema";
 
@@ -341,22 +342,51 @@ export class WorkspaceService {
 
   // ---------- writes ----------
 
+  /** Whether `userId` was a member and is marked as gone. */
+  isRemoved(userId: string): boolean {
+    const row = this.db.select().from(s.members).where(eq(s.members.id, userId)).get();
+    return row?.removed ?? false;
+  }
+
   /** Upsert the actor's profile into the workspace member list. */
   ensureMember(actor: Actor): Change[] {
     const existing = this.db.select().from(s.members).where(eq(s.members.id, actor.userId)).get();
-    if (existing && existing.name === actor.name && existing.avatarUrl === actor.avatarUrl)
+    if (
+      existing &&
+      !existing.removed &&
+      existing.name === actor.name &&
+      existing.avatarUrl === actor.avatarUrl
+    )
       return [];
     return this.tx(() => {
-      const row: Member = { id: actor.userId, name: actor.name, avatarUrl: actor.avatarUrl };
+      const row: Member = {
+        id: actor.userId,
+        name: actor.name,
+        avatarUrl: actor.avatarUrl,
+        removed: false,
+      };
       this.db
         .insert(s.members)
         .values(row)
         .onConflictDoUpdate({
           target: s.members.id,
-          set: { name: row.name, avatarUrl: row.avatarUrl },
+          set: { name: row.name, avatarUrl: row.avatarUrl, removed: false },
         })
         .run();
       return [this.log("member", "upsert", row)];
+    });
+  }
+
+  /**
+   * Marks a member as gone; joining again undoes it (`ensureMember`). Their issues stay assigned.
+   * For the Worker, which checks the caller's role: never reachable by clients.
+   */
+  removeMember(userId: string): Change[] {
+    const existing = this.db.select().from(s.members).where(eq(s.members.id, userId)).get();
+    if (!existing || existing.removed) return [];
+    return this.tx(() => {
+      this.db.update(s.members).set({ removed: true }).where(eq(s.members.id, userId)).run();
+      return [this.log("member", "upsert", { ...existing, removed: true })];
     });
   }
 
@@ -380,6 +410,31 @@ export class WorkspaceService {
       this.db.insert(s.projects).values(row).run();
       const project = toProject(row);
       return { project, changes: [this.log("project", "upsert", project)] };
+    });
+  }
+
+  updateProject(actor: Actor, raw: unknown): { project: Project; changes: Change[] } {
+    requireRole(actor, "admin");
+    const { id, ...patch } = parse(updateProjectInput, raw);
+    const current = this.db.select().from(s.projects).where(eq(s.projects.id, id)).get();
+    if (!current) throw new ServiceError("not_found", `Project ${id} not found`);
+    return this.tx(() => {
+      const row = { ...current, ...patch };
+      this.db
+        .update(s.projects)
+        .set({ name: row.name, backlogEnabled: row.backlogEnabled })
+        .where(eq(s.projects.id, id))
+        .run();
+      const project = toProject(row);
+      const changes = [this.log("project", "upsert", project)];
+      if (current.backlogEnabled && !row.backlogEnabled) {
+        const inBacklog = and(eq(s.issues.projectId, id), eq(s.issues.status, "backlog"))!;
+        const moved = this.issueRows(inBacklog);
+        this.db.update(s.issues).set({ status: "todo" }).where(inBacklog).run();
+        for (const i of moved)
+          changes.push(this.log("issue", "upsert", { ...i, status: "todo" as const }));
+      }
+      return { project, changes };
     });
   }
 
@@ -1045,7 +1100,8 @@ export class WorkspaceService {
   }
 
   private requireMember(userId: string) {
-    if (!this.db.select().from(s.members).where(eq(s.members.id, userId)).get()) {
+    const member = this.db.select().from(s.members).where(eq(s.members.id, userId)).get();
+    if (!member || member.removed) {
       throw new ServiceError("invalid", `User ${userId} is not a member of this workspace`);
     }
   }

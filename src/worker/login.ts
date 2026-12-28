@@ -1,5 +1,13 @@
 import { Hono } from "hono";
-import { cookieName, cookieValue, createSessionCookie, isSecure, setCookie } from "./auth";
+import {
+  b64url,
+  cookieName,
+  cookieValue,
+  createSessionCookie,
+  isSecure,
+  randomToken,
+  setCookie,
+} from "./auth";
 import { upsertUser } from "./directory";
 import { ensureFirstWorkspace } from "./onboarding";
 import { publicOrigin } from "./oauth";
@@ -103,15 +111,6 @@ export function safeNext(next: string | null | undefined): string {
 const stateCookie = (provider: string) => `quollo_login_${provider}`;
 const STATE_TTL_S = 600;
 
-function b64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-}
-
-const randomToken = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
-
 async function s256(verifier: string): Promise<string> {
   return b64url(
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
@@ -177,7 +176,8 @@ export function loginRoutes(secret: (env: Env) => string) {
     if (c.req.query("error")) {
       // Back to the sign-in page, still headed where the user was going (e.g. an MCP consent page).
       const next = safeNext(login.next);
-      return c.redirect(next === "/" ? "/" : `/?next=${encodeURIComponent(next)}`, 302);
+      // `pick` alone also shows sign-in: a bare `/` would be the landing page.
+      return c.redirect(next === "/" ? "/?pick=true" : `/?next=${encodeURIComponent(next)}`, 302);
     }
     const code = c.req.query("code");
     if (!code) return c.text("Missing authorization code", 400);
@@ -212,7 +212,9 @@ export function loginRoutes(secret: (env: Env) => string) {
     }
     const { handle, ...fields } = profile;
     const user = await upsertUser(c.env.DIRECTORY, { provider: name, ...fields });
-    await ensureFirstWorkspace(c.env, user, handle);
+    // Someone signing up from an invite link is about to join a workspace: don't add another.
+    if (!safeNext(login.next).startsWith("/invite/"))
+      await ensureFirstWorkspace(c.env, user, handle);
     c.header("Set-Cookie", await createSessionCookie(secret(c.env), user, secure), {
       append: true,
     });
