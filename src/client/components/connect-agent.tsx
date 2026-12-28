@@ -1,9 +1,9 @@
-import { ArrowRight, X } from "lucide-react";
+import { ArrowRight, Check, Copy, X } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { useWorkspace } from "../sync/use-workspace";
 import { Overlay } from "./create-issue";
 import { Row } from "./settings/section";
-import { Button, CopyButton, cx } from "./ui";
+import { Button, CopyButton, cx, useCopy } from "./ui";
 
 const DISMISSED_KEY = "quollo:connect-banner-dismissed";
 const PITCH = "Let your agent work your issues.";
@@ -98,21 +98,20 @@ function ConnectButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-const CLIENTS = [
-  "Claude Code",
-  "Codex",
-  "Claude",
-  "ChatGPT",
-  "Antigravity",
-  "Grok Build",
-  "Pi",
-  "Other",
-] as const;
+const CLIENTS = ["Coding agent", "Claude", "ChatGPT", "Other"] as const;
 type Client = (typeof CLIENTS)[number];
+
+/** Pasted into a coding agent, which knows its own way to add a server: no per-agent commands. */
+const connectPrompt = (url: string) =>
+  `Connect yourself to quollo, my issue tracker, over MCP.
+
+1. Add this remote MCP server (streamable HTTP, OAuth) for my user, not only this project. Name: quollo. URL: ${url}
+2. Start the sign-in. It opens my browser, and I approve it there. Never ask me for a password or token. If you can't start it yourself, tell me exactly what to run.
+3. Check that it works by listing my quollo projects. If the tools only load in a new session, tell me to restart.`;
 
 /** How to add quollo's MCP server to each client. Signing in happens in the browser, over OAuth. */
 export function ConnectAgentDialog({ onClose }: { onClose: () => void }) {
-  const [client, setClient] = useState<Client>("Claude Code");
+  const [client, setClient] = useState<Client>("Coding agent");
   const url = `${window.location.origin}/mcp`;
 
   const close = useEffectEvent(onClose);
@@ -164,28 +163,10 @@ export function ConnectAgentDialog({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <div className="flex min-h-40 flex-col gap-4 text-[13px]">
-          {client === "Claude Code" && (
-            <>
-              <Step label="Add the server">
-                <Snippet
-                  text={`claude mcp add --transport http --scope user quollo ${url}`}
-                  copyTitle="Copy command"
-                />
-              </Step>
-              <Step label="Sign in">
-                <Snippet text="claude mcp login quollo" copyTitle="Copy command" />
-              </Step>
-            </>
-          )}
-          {client === "Codex" && (
-            <>
-              <Step label="Add the server. Codex opens your browser to sign in">
-                <Snippet text={`codex mcp add quollo --url ${url}`} copyTitle="Copy command" />
-              </Step>
-              <Step label="To sign in again later">
-                <Snippet text="codex mcp login quollo" copyTitle="Copy command" />
-              </Step>
-            </>
+          {client === "Coding agent" && (
+            <Step label="Paste this into Claude Code, Codex, Cursor or any other coding agent. It connects itself, and you approve the sign-in in your browser">
+              <Prompt text={connectPrompt(url)} />
+            </Step>
           )}
           {client === "Claude" && (
             <>
@@ -237,41 +218,8 @@ export function ConnectAgentDialog({ onClose }: { onClose: () => void }) {
               </p>
             </>
           )}
-          {client === "Antigravity" && (
-            <>
-              <Step label="Add the server to Antigravity CLI">
-                <Snippet text={`agy mcp add --type http quollo ${url}`} copyTitle="Copy command" />
-              </Step>
-              <Step label="Sign in: run this inside Antigravity CLI, select quollo, then Authenticate">
-                <Snippet text="/mcp" copyTitle="Copy command" />
-              </Step>
-            </>
-          )}
-          {client === "Grok Build" && (
-            <>
-              <Step label="Add the server">
-                <Snippet
-                  text={`grok mcp add --transport http quollo ${url}`}
-                  copyTitle="Copy command"
-                />
-              </Step>
-              <Step label="Sign in">
-                <Snippet text="grok mcp login quollo" copyTitle="Copy command" />
-              </Step>
-            </>
-          )}
-          {client === "Pi" && (
-            <>
-              <Step label="Add the server">
-                <Snippet text={`pi mcp add quollo --url ${url}`} copyTitle="Copy command" />
-              </Step>
-              <Step label="Sign in">
-                <Snippet text="pi mcp login quollo" copyTitle="Copy command" />
-              </Step>
-            </>
-          )}
           {client === "Other" && (
-            <Step label="Add this URL to any client that supports remote MCP servers with OAuth, such as Cursor">
+            <Step label="Add this URL to any client that supports remote MCP servers with OAuth">
               <Snippet text={url} copyTitle="Copy URL" />
             </Step>
           )}
@@ -296,5 +244,20 @@ function Snippet({ text, copyTitle }: { text: string; copyTitle: string }) {
       <code className="min-w-0 flex-1 font-mono text-[12px] break-all">{text}</code>
       <CopyButton value={text} title={copyTitle} />
     </div>
+  );
+}
+
+function Prompt({ text }: { text: string }) {
+  const { copied, copy } = useCopy(text);
+  return (
+    <>
+      <p className="max-h-[40vh] overflow-y-auto rounded-md border border-line bg-panel px-3 py-2.5 text-[12px] leading-relaxed break-words whitespace-pre-wrap">
+        {text}
+      </p>
+      <Button variant="primary" className="mt-1.5 self-end max-md:self-stretch" onClick={copy}>
+        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        {copied ? "Copied" : "Copy prompt"}
+      </Button>
+    </>
   );
 }

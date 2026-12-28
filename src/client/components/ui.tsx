@@ -110,20 +110,27 @@ export function Kbd({ children }: { children: ReactNode }) {
   );
 }
 
+/** Copies `value`; `copied` stays true for a moment after. */
+export function useCopy(value: string) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1200);
+  };
+  return { copied, copy };
+}
+
 export function CopyButton({ value, title }: { value: string; title: string }) {
-  const [done, setDone] = useState(false);
+  const { copied, copy } = useCopy(value);
   return (
     <button
       type="button"
       title={title}
       className="shrink-0 rounded p-1 text-faint hover:bg-hover hover:text-fg"
-      onClick={async () => {
-        await navigator.clipboard.writeText(value);
-        setDone(true);
-        setTimeout(() => setDone(false), 1200);
-      }}
+      onClick={copy}
     >
-      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
     </button>
   );
 }
