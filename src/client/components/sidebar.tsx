@@ -18,6 +18,7 @@ import { ROLE_LABEL } from "../../shared/model";
 import { toggleTheme, useTheme } from "../lib/theme";
 import { usePhone } from "../lib/use-phone";
 import { useConnectionStatus, useWorkspace } from "../sync/use-workspace";
+import { DemoGuideCard } from "./demo-guide";
 import { ProjectBadge } from "./issue-fields";
 import { Menu } from "./menu";
 import { Avatar, Kbd, chord, cx } from "./ui";
@@ -189,73 +190,79 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           <Kbd>{chord("K")}</Kbd>
         </button>
 
-        <div ref={listRef} className="relative flex flex-col gap-4">
-          <div ref={indicatorRef} className="nav-indicator" aria-hidden />
-          <nav className="flex flex-col gap-0.5">
-            <NavItem
-              ws={ws}
-              to={{ assignee: "me" }}
-              active={view === "mine"}
-              icon={<User />}
-              label="My issues"
-              count={myOpen || undefined}
-            />
-            <NavItem
-              ws={ws}
-              to={{}}
-              active={view === "all"}
-              icon={<LayoutList />}
-              label="All issues"
-            />
-            <NavItem
-              ws={ws}
-              to={{ view: "board" }}
-              active={view === "board"}
-              icon={<Columns3 />}
-              label="Board"
-            />
-          </nav>
-
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-faint">
-              Projects
-              {workspace.role === "admin" && (
-                <button
-                  type="button"
-                  title="New project"
-                  onClick={newProject}
-                  className="rounded p-0.5 hover:bg-hover hover:text-fg"
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              )}
-            </div>
-            {projects.map((p) => (
+        {/* Scrolls by itself on a wide screen; on a phone the whole sidebar does. The padding, taken
+            back by the margins, keeps the indicator's edge and curves from being cut off. */}
+        <div className="md:-my-4 md:-mr-[13px] md:min-h-0 md:flex-1 md:overflow-y-auto md:py-4 md:pr-[13px] md:[scrollbar-width:none]">
+          <div ref={listRef} className="relative flex flex-col gap-4">
+            <div ref={indicatorRef} className="nav-indicator" aria-hidden />
+            <nav className="flex flex-col gap-0.5">
               <NavItem
                 ws={ws}
-                key={p.id}
-                to={{ project: p.key }}
-                active={onList && search.project === p.key}
-                icon={<ProjectBadge project={p} />}
-                label={p.name}
-                count={openCount.get(p.id) || undefined}
+                to={{ assignee: "me" }}
+                active={view === "mine"}
+                icon={<User />}
+                label="My issues"
+                count={myOpen || undefined}
               />
-            ))}
-            {projects.length === 0 &&
-              (workspace.role === "admin" ? (
-                <button
-                  type="button"
-                  onClick={newProject}
-                  className="flex h-7 items-center gap-2 rounded-md border border-dashed border-line px-2 text-[13px] text-muted hover:bg-hover hover:text-fg [&_svg]:size-4"
-                >
-                  <Plus />
-                  New project
-                </button>
-              ) : (
-                <p className="px-2 text-xs text-faint">No projects yet</p>
+              <NavItem
+                ws={ws}
+                to={{}}
+                active={view === "all"}
+                icon={<LayoutList />}
+                label="All issues"
+              />
+              <NavItem
+                ws={ws}
+                to={{ view: "board" }}
+                active={view === "board"}
+                icon={<Columns3 />}
+                label="Board"
+              />
+            </nav>
+
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-medium text-faint">
+                Projects
+                {workspace.role === "admin" && (
+                  <button
+                    type="button"
+                    title="New project"
+                    onClick={newProject}
+                    className="rounded p-0.5 hover:bg-hover hover:text-fg"
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                )}
+              </div>
+              {projects.map((p) => (
+                <NavItem
+                  ws={ws}
+                  key={p.id}
+                  to={{ project: p.key }}
+                  active={onList && search.project === p.key}
+                  icon={<ProjectBadge project={p} />}
+                  label={p.name}
+                  count={openCount.get(p.id) || undefined}
+                />
               ))}
+              {projects.length === 0 &&
+                (workspace.role === "admin" ? (
+                  <button
+                    type="button"
+                    onClick={newProject}
+                    className="flex h-7 items-center gap-2 rounded-md border border-dashed border-line px-2 text-[13px] text-muted hover:bg-hover hover:text-fg [&_svg]:size-4"
+                  >
+                    <Plus />
+                    New project
+                  </button>
+                ) : (
+                  <p className="px-2 text-xs text-faint">No projects yet</p>
+                ))}
+            </div>
           </div>
         </div>
+
+        <DemoGuideCard />
 
         <div className="mt-auto flex items-center gap-2.5 border-t border-line px-1 pt-3">
           <span

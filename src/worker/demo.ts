@@ -337,7 +337,7 @@ const ISSUES: SampleIssue[] = [
     project: "APP",
     title: "👋 Start here: try quollo",
     description:
-      "This is the real app with made-up issues. Only you can see it, so change anything you like.\n\n- [ ] Open the **Board** and drag a card to another column\n- [ ] Press `C` to create an issue\n- [ ] Press `Ctrl K` or `⌘ K` to search\n- [ ] Change this issue's status, priority or labels on the right\n- [ ] Leave a comment below\n- [ ] Open this page in a second tab and watch your changes appear there\n\nLike it? **Sign in** at the top to get your own workspace. It's free.",
+      "This is the real app with made-up issues. It's your own copy, so change anything you like.\n\nReply to the comment below, or edit this text to see how that works.",
     // Urgent, newest and in progress: the first row of the list.
     status: "in_progress",
     priority: 1,

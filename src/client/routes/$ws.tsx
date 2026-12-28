@@ -6,6 +6,7 @@ import { CommandPalette } from "../components/command-palette";
 import { ConnectAgentDialog, ConnectBanner } from "../components/connect-agent";
 import { CreateIssueDialog, type CreateDefaults } from "../components/create-issue";
 import { DemoBanner } from "../components/demo-banner";
+import { DemoGuideBar, useDemoGuideProgress } from "../components/demo-guide";
 import { NewProjectDialog } from "../components/new-project";
 import { Sidebar } from "../components/sidebar";
 import { TabBar } from "../components/tab-bar";
@@ -55,6 +56,8 @@ function WorkspaceLayout() {
   const canWrite = workspace.role !== "readonly";
   const modalOpen = create !== null || palette || newProject || connect;
 
+  useDemoGuideProgress(sync, user.id, { demo, searching: palette });
+
   useHotkey("mod+k", () => setPalette((p) => !p));
   useHotkey("c", () => canWrite && setCreate({}), !modalOpen);
   useHotkey("/", () => setPalette(true), !modalOpen);
@@ -96,6 +99,7 @@ function WorkspaceLayout() {
             <Outlet />
           </main>
         </div>
+        <DemoGuideBar />
         <TabBar menuOpen={menu} onMenu={() => setMenu(true)} />
       </div>
       {create && <CreateIssueDialog defaults={create} onClose={() => setCreate(null)} />}
