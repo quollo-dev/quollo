@@ -20,14 +20,14 @@ function Settings() {
   const isAdmin = workspace.role === "admin";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center border-b border-line px-4">
-        <h1 className="text-[14px] font-semibold">Settings</h1>
+      <header className="flex h-12 shrink-0 items-center border-b border-line px-4 max-md:h-13">
+        <h1 className="text-[14px] font-semibold max-md:text-[17px]">Settings</h1>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {/* Keyed: switching workspace starts every section over. */}
         <div
           key={workspace.workspaceId}
-          className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8"
+          className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8 max-md:px-4 max-md:py-5"
         >
           <AccountSection />
           {/* Keyed: a new role changes what the server lists. */}

@@ -8,7 +8,9 @@ import { CreateIssueDialog, type CreateDefaults } from "../components/create-iss
 import { DemoBanner } from "../components/demo-banner";
 import { NewProjectDialog } from "../components/new-project";
 import { Sidebar } from "../components/sidebar";
+import { TabBar } from "../components/tab-bar";
 import { useHotkey } from "../lib/hotkeys";
+import { useAgents } from "../sync/use-agents";
 import { WorkspaceContext, useConnectionStatus, useWorkspaceSync } from "../sync/use-workspace";
 
 export const Route = createFileRoute("/$ws")({
@@ -22,7 +24,7 @@ export const Route = createFileRoute("/$ws")({
     if (!workspace) throw onDemo ? redirect({ to: "/" }) : notFound();
     return { workspace, workspaces: me.workspaces, user: me.user, demo: !!me.demo };
   },
-  component: WorkspaceLayout,
+  component: WorkspaceForUser,
   notFoundComponent: () => (
     <div className="flex h-full items-center justify-center text-[13px] text-muted">
       Workspace not found.&nbsp;
@@ -33,14 +35,23 @@ export const Route = createFileRoute("/$ws")({
   ),
 });
 
+/** Keyed: another account signing in starts over, so it never sees the last one's agents. */
+function WorkspaceForUser() {
+  const { user } = Route.useRouteContext();
+  return <WorkspaceLayout key={user.id} />;
+}
+
 function WorkspaceLayout() {
   const { workspace, workspaces, user, demo } = Route.useRouteContext();
   const sync = useWorkspaceSync(workspace.workspaceId, user.id);
   const connection = useConnectionStatus(sync);
+  const agents = useAgents();
   const [create, setCreate] = useState<CreateDefaults | null>(null);
   const [palette, setPalette] = useState(false);
   const [newProject, setNewProject] = useState(false);
   const [connect, setConnect] = useState(false);
+  /** The sidebar, slid in over the page. Only phones hide it otherwise. */
+  const [menu, setMenu] = useState(false);
   const canWrite = workspace.role !== "readonly";
   const modalOpen = create !== null || palette || newProject || connect;
 
@@ -73,16 +84,19 @@ function WorkspaceLayout() {
         openPalette: () => setPalette(true),
         openNewProject: () => workspace.role === "admin" && setNewProject(true),
         openConnect: () => setConnect(true),
+        agents,
       }}
     >
-      <div className="flex h-full flex-col">
-        {demo ? <DemoBanner /> : <ConnectBanner onConnect={() => setConnect(true)} />}
+      {/* Wide screens have no tab bar to keep the page clear of the home indicator. */}
+      <div className="flex h-full flex-col md:pb-[env(safe-area-inset-bottom)]">
+        {demo ? <DemoBanner /> : <ConnectBanner />}
         <div className="flex min-h-0 flex-1">
-          <Sidebar />
-          <main className="my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-canvas">
+          <Sidebar open={menu} onClose={() => setMenu(false)} />
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas md:my-2 md:mr-2 md:rounded-xl">
             <Outlet />
           </main>
         </div>
+        <TabBar menuOpen={menu} onMenu={() => setMenu(true)} />
       </div>
       {create && <CreateIssueDialog defaults={create} onClose={() => setCreate(null)} />}
       {palette && (

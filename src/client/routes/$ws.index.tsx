@@ -187,31 +187,34 @@ function IssuesPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 max-md:h-13 max-md:border-b-0">
         {project && <ProjectBadge project={project} />}
-        <h1 className="text-[14px] font-semibold">{title}</h1>
+        <h1 className="text-[14px] font-semibold max-md:truncate max-md:text-[17px]">{title}</h1>
         <span className="text-[12px] text-faint">{isReady ? visible.length : ""}</span>
         {project && workspace.role === "admin" && (
           <ProjectActions project={project} onDeleted={() => set({ project: undefined })} />
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
-            <FilterInput
-              value={search.q ?? ""}
-              onChange={(value) => set({ q: value || undefined })}
-            />
-          </div>
+          <FilterInput
+            value={search.q ?? ""}
+            onChange={(value) => set({ q: value || undefined })}
+            className="w-48 max-md:hidden"
+          />
           <FilterMenu
             fields={fields}
             align="end"
             trigger={(open) => (
-              <Button size="sm" variant="ghost" onClick={open} className="border border-line">
-                <ListFilter className="size-3.5" /> Filter
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={open}
+                className="border border-line max-md:w-9 max-md:px-0"
+              >
+                <ListFilter className="size-3.5" /> <span className="max-md:sr-only">Filter</span>
               </Button>
             )}
           />
-          <div className="flex h-7 items-center rounded-md border border-line p-0.5">
+          <div className="flex h-7 items-center rounded-md border border-line p-0.5 max-md:h-8">
             <ViewToggle
               active={view === "list"}
               onClick={() => set({ view: undefined })}
@@ -232,15 +235,24 @@ function IssuesPage() {
               size="sm"
               variant="primary"
               onClick={() => openCreate({ projectId: project?.id })}
+              className="max-md:w-9 max-md:px-0"
             >
-              <Plus className="size-3.5" /> New issue
+              <Plus className="size-3.5" /> <span className="max-md:sr-only">New issue</span>
             </Button>
           )}
         </div>
       </header>
+      {/* The header has no room for it on a phone. */}
+      <div className="shrink-0 border-b border-line px-4 pb-2.5 md:hidden">
+        <FilterInput
+          value={search.q ?? ""}
+          onChange={(value) => set({ q: value || undefined })}
+          className="w-full"
+        />
+      </div>
 
       {activeFields.length > 0 && (
-        <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-4">
+        <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-4 max-md:h-12 max-md:overflow-x-auto max-md:whitespace-nowrap max-md:[&>*]:shrink-0">
           {activeFields.map((f) => (
             <FilterChip key={f.key} field={f} clear={() => set({ [f.key]: undefined })} />
           ))}
@@ -286,9 +298,16 @@ function IssuesPage() {
           <EmptyState
             title={myIssues ? "Nothing on your plate" : "No issues"}
             body={
-              activeFields.length || q
-                ? "No issues match these filters."
-                : `Create an issue with C, or open search with ${chord("K")}.`
+              activeFields.length || q ? (
+                "No issues match these filters."
+              ) : (
+                <>
+                  <span className="max-md:hidden">
+                    Create an issue with C, or open search with {chord("K")}.
+                  </span>
+                  <span className="md:hidden">Create an issue with +.</span>
+                </>
+              )
             }
           />
         ) : view === "board" ? (
@@ -317,7 +336,15 @@ function IssuesPage() {
  * Typing updates local state immediately; the URL (the source of truth for sharing) follows.
  * Driving the input straight from the URL drops keystrokes, because navigation is async.
  */
-function FilterInput({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+function FilterInput({
+  value,
+  onChange,
+  className,
+}: {
+  value: string;
+  onChange: (q: string) => void;
+  className: string;
+}) {
   const [draft, setDraft] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
   // Adopt URL changes (back/forward, cleared filters) only while the user isn't typing here;
@@ -326,16 +353,19 @@ function FilterInput({ value, onChange }: { value: string; onChange: (q: string)
     if (document.activeElement !== ref.current) setDraft(value);
   }, [value]);
   return (
-    <input
-      ref={ref}
-      value={draft}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        onChange(e.target.value);
-      }}
-      placeholder="Filter by title or ID"
-      className="h-7 w-48 rounded-md border border-line bg-transparent pr-2 pl-7 text-[12px] outline-none placeholder:text-faint focus:border-accent/70"
-    />
+    <div className={cx("relative", className)}>
+      <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+      <input
+        ref={ref}
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          onChange(e.target.value);
+        }}
+        placeholder="Filter by title or ID"
+        className="h-7 w-full rounded-md border border-line bg-transparent pr-2 pl-7 text-[12px] outline-none placeholder:text-faint focus:border-accent/70 max-md:h-9"
+      />
+    </div>
   );
 }
 
@@ -351,7 +381,7 @@ function ViewToggle(props: {
       title={props.title}
       onClick={props.onClick}
       className={cx(
-        "flex h-full items-center rounded px-1.5",
+        "flex h-full items-center rounded px-1.5 max-md:px-2.5",
         props.active ? "bg-hover text-fg" : "text-faint hover:text-fg",
       )}
     >
@@ -429,13 +459,21 @@ function ProjectActions(props: { project: Project; onDeleted: () => void }) {
   );
 }
 
-function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
+function EmptyState({
+  title,
+  body,
+  action,
+}: {
+  title: string;
+  body: ReactNode;
+  action?: ReactNode;
+}) {
   return (
-    <div className="flex h-full min-h-64 flex-col items-center justify-center gap-2 text-center">
+    <div className="flex h-full min-h-64 flex-col items-center justify-center gap-2 text-center max-md:px-6">
       <div className="text-[14px] font-medium">{title}</div>
       <p className="max-w-sm text-[13px] text-muted">{body}</p>
       {action && <div className="mt-2">{action}</div>}
-      <div className="mt-2 flex gap-3 text-[12px] text-faint">
+      <div className="mt-2 flex gap-3 text-[12px] text-faint max-md:hidden">
         <span className="flex items-center gap-1">
           <Kbd>C</Kbd> create
         </span>

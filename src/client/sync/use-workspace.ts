@@ -3,6 +3,7 @@ import { useLiveQuery } from "@tanstack/react-db";
 import { createContext, use, useEffect, useSyncExternalStore } from "react";
 import type { Me } from "../api";
 import type { CreateDefaults } from "../components/create-issue";
+import type { useAgents } from "./use-agents";
 import { WorkspaceSync } from "./workspace-sync";
 
 /** One live sync per user and workspace, kept while any component uses it. */
@@ -82,6 +83,8 @@ export type WorkspaceContextValue = {
   openNewProject: () => void;
   /** Opens the "Connect your agent" dialog. */
   openConnect: () => void;
+  /** The user's connected agents. Never loaded in a demo. */
+  agents: ReturnType<typeof useAgents>;
 };
 
 export const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

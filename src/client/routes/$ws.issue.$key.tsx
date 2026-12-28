@@ -2,7 +2,7 @@ import { eq } from "@tanstack/db";
 import { useLiveQuery } from "@tanstack/react-db";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Ellipsis, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   MAX_COMMENT,
   MAX_DESCRIPTION,
@@ -98,9 +98,22 @@ function IssueDetail() {
     if (!confirmDelete) void back();
   });
 
+  const backButton = (
+    <button
+      type="button"
+      onClick={back}
+      className="rounded p-1 text-faint max-md:-ml-2 max-md:p-2 hover:bg-hover hover:text-fg"
+      title="Back (Esc)"
+      aria-label="Back"
+    >
+      <ArrowLeft className="size-4" />
+    </button>
+  );
+
   if (!issue) {
     return (
-      <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
+      <div className="relative flex flex-1 items-center justify-center text-[13px] text-muted max-md:px-14 max-md:text-center">
+        <div className="absolute top-2 left-4 md:hidden">{backButton}</div>
         {/* The local copy may predate this issue: only trust "not found" once caught up. */}
         {caughtUp ? (
           `${key} not found`
@@ -120,18 +133,73 @@ function IssueDetail() {
   const set = (patch: Parameters<typeof updateIssue>[2]) => updateIssue(sync, issue.id, patch);
   const isBlocked = blocked.has(issue.id);
   const relationGroups = groupRelations(issue.id, relations, others);
+  /** Beside the text on a wide screen, under the title otherwise. */
+  const properties: { label: string; control: React.ReactNode }[] = [
+    {
+      label: "Status",
+      control: (
+        <StatusMenu
+          trigger="chip"
+          value={issue.status}
+          project={project}
+          disabled={!canWrite}
+          onChange={(status) => set({ status })}
+        />
+      ),
+    },
+    {
+      label: "Priority",
+      control: (
+        <PriorityMenu
+          trigger="chip"
+          value={issue.priority}
+          disabled={!canWrite}
+          onChange={(priority) => set({ priority })}
+        />
+      ),
+    },
+    {
+      label: "Assignee",
+      control: (
+        <AssigneeMenu
+          trigger="chip"
+          value={issue.assigneeId}
+          members={members}
+          meId={me.id}
+          disabled={!canWrite}
+          onChange={(assigneeId) => set({ assigneeId })}
+        />
+      ),
+    },
+    {
+      label: "Labels",
+      control: (
+        <LabelMenu
+          trigger="chip"
+          value={issue.labelIds}
+          labels={labels}
+          disabled={!canWrite}
+          onToggle={(labelId) => toggleLabel(sync, issue.id, labelId)}
+          onCreate={(name) => sync.createLabel(name)}
+        />
+      ),
+    },
+    {
+      label: "Due date",
+      control: (
+        <DueDateChip
+          value={issue.dueDate}
+          disabled={!canWrite}
+          onChange={(dueDate) => set({ dueDate })}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 text-[13px]">
-        <button
-          type="button"
-          onClick={back}
-          className="rounded p-1 text-faint hover:bg-hover hover:text-fg"
-          title="Back (Esc)"
-        >
-          <ArrowLeft className="size-4" />
-        </button>
+        {backButton}
         {project && (
           <Link
             to="/$ws"
@@ -140,7 +208,7 @@ function IssueDetail() {
             className="flex items-center gap-1.5 text-muted hover:text-fg"
           >
             <ProjectBadge project={project} />
-            {project.name}
+            <span className="max-md:hidden">{project.name}</span>
           </Link>
         )}
         <span className="text-faint">›</span>
@@ -149,17 +217,17 @@ function IssueDetail() {
             <Link
               to="/$ws/issue/$key"
               params={{ ws: workspace.slug, key: parent.key }}
-              className="max-w-48 truncate text-muted hover:text-fg"
+              className="max-w-48 truncate text-muted max-md:min-w-0 hover:text-fg"
             >
               {parent.key} {parent.title}
             </Link>
             <span className="text-faint">›</span>
           </>
         )}
-        <span className="font-medium">{issue.key}</span>
+        <span className="font-medium whitespace-nowrap">{issue.key}</span>
         <CopyButton value={issue.key} title="Copy ID" />
         {canWrite && (
-          <span className="ml-auto">
+          <span className="ml-auto max-md:flex">
             <Menu<"delete">
               align="end"
               placeholder="Issue actions…"
@@ -172,7 +240,7 @@ function IssueDetail() {
                   type="button"
                   title="Issue actions"
                   onClick={open}
-                  className="rounded p-1 text-faint hover:bg-hover hover:text-fg"
+                  className="rounded p-1 text-faint max-md:-mr-2 max-md:p-2 hover:bg-hover hover:text-fg"
                 >
                   <Ellipsis className="size-4" />
                 </button>
@@ -201,12 +269,17 @@ function IssueDetail() {
 
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-8">
+          <div className="mx-auto flex max-w-3xl flex-col gap-6 px-8 py-8 max-md:px-4 max-md:py-5">
             <EditableTitle
               value={issue.title}
               disabled={!canWrite}
               onSave={(title) => set({ title })}
             />
+            <div className="-mt-2 flex flex-wrap items-center gap-1.5 lg:hidden">
+              {properties.map(({ label, control }) => (
+                <Fragment key={label}>{control}</Fragment>
+              ))}
+            </div>
             <EditableDescription
               value={issue.description}
               disabled={!canWrite}
@@ -300,7 +373,7 @@ function IssueDetail() {
                             type="button"
                             title="Remove relation"
                             onClick={() => removeRelation(sync, relation)}
-                            className="rounded p-0.5 text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg"
+                            className="rounded p-0.5 text-faint opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-hover hover:text-fg"
                           >
                             <X className="size-3.5" />
                           </button>
@@ -341,7 +414,7 @@ function IssueDetail() {
                         type="button"
                         title="Delete comment"
                         onClick={() => reportFailure(sync.comments.delete(c.id))}
-                        className="ml-auto rounded p-1 text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-red-400 focus:opacity-100"
+                        className="ml-auto rounded p-1 text-faint opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 hover:bg-hover hover:text-red-400 focus:opacity-100"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -371,50 +444,11 @@ function IssueDetail() {
         </div>
 
         <aside className="hidden w-64 shrink-0 flex-col gap-5 overflow-y-auto border-l border-line px-5 py-6 lg:flex">
-          <Prop label="Status">
-            <StatusMenu
-              trigger="chip"
-              value={issue.status}
-              project={project}
-              disabled={!canWrite}
-              onChange={(status) => set({ status })}
-            />
-          </Prop>
-          <Prop label="Priority">
-            <PriorityMenu
-              trigger="chip"
-              value={issue.priority}
-              disabled={!canWrite}
-              onChange={(priority) => set({ priority })}
-            />
-          </Prop>
-          <Prop label="Assignee">
-            <AssigneeMenu
-              trigger="chip"
-              value={issue.assigneeId}
-              members={members}
-              meId={me.id}
-              disabled={!canWrite}
-              onChange={(assigneeId) => set({ assigneeId })}
-            />
-          </Prop>
-          <Prop label="Labels">
-            <LabelMenu
-              trigger="chip"
-              value={issue.labelIds}
-              labels={labels}
-              disabled={!canWrite}
-              onToggle={(labelId) => toggleLabel(sync, issue.id, labelId)}
-              onCreate={(name) => sync.createLabel(name)}
-            />
-          </Prop>
-          <Prop label="Due date">
-            <DueDateChip
-              value={issue.dueDate}
-              disabled={!canWrite}
-              onChange={(dueDate) => set({ dueDate })}
-            />
-          </Prop>
+          {properties.map(({ label, control }) => (
+            <Prop key={label} label={label}>
+              {control}
+            </Prop>
+          ))}
           <div className="mt-2 flex flex-col gap-1.5 border-t border-line pt-4 text-[12px] text-faint">
             <span>Created {new Date(issue.createdAt).toLocaleDateString()}</span>
             <span>
@@ -557,7 +591,7 @@ function EditableDescription({
           }
         }}
       />
-      <p className="flex items-center gap-1 text-[11px] text-faint">
+      <p className="flex items-center gap-1 text-[11px] text-faint max-md:hidden">
         Markdown supported · <Kbd>{MOD}</Kbd>
         <Kbd>↵</Kbd> to save · <Kbd>Esc</Kbd> to cancel
       </p>

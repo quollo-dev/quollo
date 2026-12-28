@@ -93,10 +93,19 @@ export function CommandPalette({
             value={query}
             onValueChange={setQuery}
             placeholder="Search issues or type a command…"
-            className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-faint"
+            className="h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-faint"
           />
+          <button
+            type="button"
+            onClick={onClose}
+            // Enter here presses this button; the palette would run the highlighted command.
+            onKeyDown={(e) => e.key === "Enter" && e.stopPropagation()}
+            className="py-2 text-[14px] text-muted md:hidden"
+          >
+            Cancel
+          </button>
         </div>
-        <Command.List className="max-h-[50vh] overflow-y-auto p-1.5">
+        <Command.List className="max-h-[50vh] overflow-y-auto p-1.5 max-md:max-h-[calc(100dvh-var(--keyboard,0px)-4.75rem)]">
           <Command.Empty className="px-3 py-6 text-center text-[13px] text-faint">
             No results
           </Command.Empty>
@@ -164,7 +173,7 @@ export function CommandPalette({
                         void navigate({ to: "/$ws/issue/$key", params: { ws, key: issue.key } }),
                     )
                   }
-                  className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] data-[selected=true]:bg-hover"
+                  className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] max-md:h-11 max-md:text-[14px] data-[selected=true]:bg-hover"
                 >
                   <StatusIcon status={issue.status} />
                   <span className="w-14 shrink-0 text-xs text-faint">{issue.key}</span>
@@ -189,11 +198,11 @@ function Item(props: {
     <Command.Item
       value={props.label}
       onSelect={props.onSelect}
-      className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] text-fg data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:text-muted"
+      className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] max-md:h-11 max-md:text-[14px] text-fg data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:text-muted"
     >
       {props.icon}
       <span className="flex-1">{props.label}</span>
-      {props.shortcut && <span className="text-xs text-faint">{props.shortcut}</span>}
+      {props.shortcut && <span className="text-xs text-faint max-md:hidden">{props.shortcut}</span>}
     </Command.Item>
   );
 }

@@ -26,9 +26,14 @@ export function Section(props: {
   );
 }
 
-export function Row({ children }: { children: ReactNode }) {
+export function Row({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className="flex min-h-11 items-center gap-3 border-b border-line px-3 py-1.5 text-[13px] last:border-b-0">
+    <div
+      className={cx(
+        "flex min-h-11 items-center gap-3 border-b border-line px-3 py-1.5 text-[13px] last:border-b-0 max-md:min-h-13 max-md:text-[15px]",
+        className,
+      )}
+    >
       {children}
     </div>
   );
@@ -80,7 +85,7 @@ export function DeleteButton({ title, onClick }: { title: string; onClick: () =>
       title={title}
       aria-label={title}
       onClick={onClick}
-      className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-red-500"
+      className="shrink-0 rounded p-1.5 text-faint max-md:-mr-1.5 max-md:p-2.5 hover:bg-hover hover:text-red-500"
     >
       <Trash2 className="size-3.5" />
     </button>

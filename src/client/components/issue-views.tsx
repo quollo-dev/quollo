@@ -162,7 +162,7 @@ export function IssueList({ issues, projects, members, showProject, defaultProje
                     }}
                     onMouseEnter={() => setSelected(issue.id)}
                     className={cx(
-                      "group relative mx-2 flex h-10 items-center gap-2 rounded-md pr-2 pl-1 text-[13px]",
+                      "group relative mx-2 flex h-10 items-center gap-2 rounded-md pr-2 pl-1 text-[13px] max-md:h-12 max-md:gap-1 max-md:pr-1 max-md:text-[14px]",
                       selected === issue.id ? "bg-hover" : "",
                       pending && "opacity-70",
                     )}
@@ -174,7 +174,7 @@ export function IssueList({ issues, projects, members, showProject, defaultProje
                         onChange={(priority) => updateIssue(sync, issue.id, { priority })}
                       />
                     </div>
-                    <span className="w-[4.5rem] shrink-0 truncate text-[12px] text-faint tabular-nums">
+                    <span className="w-[4.5rem] shrink-0 truncate text-[12px] text-faint tabular-nums max-md:w-14">
                       {issue.key}
                     </span>
                     <div className="relative z-[1] flex items-center">
@@ -193,11 +193,11 @@ export function IssueList({ issues, projects, members, showProject, defaultProje
                     >
                       {issue.title}
                     </Link>
-                    <div className="relative z-[1] flex min-w-0 items-center gap-2">
+                    <div className="relative z-[1] flex min-w-0 items-center gap-2 max-md:shrink-0">
                       {blocked.has(issue.id) && <BlockedIcon />}
                       <LabelChips
                         labels={labelsOf(issue)}
-                        className="hidden max-w-72 flex-nowrap overflow-hidden md:inline-flex"
+                        className="max-w-72 flex-nowrap overflow-hidden max-md:hidden"
                       />
                       {childCount.get(issue.id) ? (
                         <span
@@ -209,7 +209,12 @@ export function IssueList({ issues, projects, members, showProject, defaultProje
                         </span>
                       ) : null}
                       {issue.dueDate && <DueBadge date={issue.dueDate} />}
-                      {showProject && project && <ProjectBadge project={project} />}
+                      {/* The ID already starts with the project, and a phone needs the room. */}
+                      {showProject && project && (
+                        <span className="contents max-md:hidden">
+                          <ProjectBadge project={project} />
+                        </span>
+                      )}
                       <span className="hidden w-8 text-right text-[11px] text-faint sm:inline">
                         {timeAgo(issue.updatedAt)}
                       </span>
@@ -247,7 +252,7 @@ export function IssueBoard({
   const columns: Status[] = ["backlog", "todo", "in_progress", "done", "canceled"];
 
   return (
-    <div className="flex h-full gap-3 overflow-x-auto p-4">
+    <div className="flex h-full gap-3 overflow-x-auto p-4 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 max-md:p-4 max-md:py-2">
       {columns.map((status) => {
         const items = issues.filter((i) => i.status === status).toSorted(byPriority);
         return (
@@ -271,7 +276,7 @@ export function IssueBoard({
               setOver(null);
             }}
             className={cx(
-              "flex w-72 shrink-0 flex-col rounded-lg transition-colors",
+              "flex w-72 shrink-0 flex-col rounded-lg transition-colors max-md:w-[min(85vw,22rem)] max-md:snap-start",
               over === status ? "bg-selected/60" : "bg-transparent",
             )}
           >
@@ -293,11 +298,15 @@ export function IssueBoard({
               {items.map((issue) => {
                 const assignee = issue.assigneeId ? memberById.get(issue.assigneeId) : undefined;
                 const project = projects.get(issue.projectId);
+                // Not draggable themselves, so dragging one drags the card.
+                const toIssue = {
+                  to: "/$ws/issue/$key",
+                  params: { ws: workspace.slug, key: issue.key },
+                  draggable: false,
+                } as const;
                 return (
-                  <Link
+                  <div
                     key={issue.id}
-                    to="/$ws/issue/$key"
-                    params={{ ws: workspace.slug, key: issue.key }}
                     draggable={canWrite && issue.number !== 0}
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = "move";
@@ -308,27 +317,45 @@ export function IssueBoard({
                       setOver(null);
                     }}
                     className={cx(
-                      "flex flex-col gap-2 rounded-lg border border-line bg-raised p-3 shadow-sm transition hover:border-faint/60",
+                      "relative flex flex-col gap-2 rounded-lg border border-line bg-raised p-3 shadow-sm transition hover:border-faint/60",
                       dragging === issue.id && "opacity-40",
                     )}
                   >
                     <div className="flex items-center gap-2 text-[12px] text-faint">
-                      <span className="tabular-nums">{issue.key}</span>
-                      {blocked.has(issue.id) && <BlockedIcon />}
-                      <span className="ml-auto">
-                        <Avatar name={assignee?.name} size={18} />
+                      {/* Touch can't drag a card to another column. */}
+                      <span className="relative z-[1] -my-2 -ml-2 hidden pointer-coarse:inline-flex">
+                        <StatusMenu
+                          value={issue.status}
+                          project={project}
+                          disabled={!canWrite}
+                          onChange={(next) => updateIssue(sync, issue.id, { status: next })}
+                        />
                       </span>
+                      <span className="tabular-nums">{issue.key}</span>
+                      {/* Above the link that covers the card, for their tooltips; still links. */}
+                      {blocked.has(issue.id) && (
+                        <Link {...toIssue} tabIndex={-1} className="relative z-[1] inline-flex">
+                          <BlockedIcon />
+                        </Link>
+                      )}
+                      <Link {...toIssue} tabIndex={-1} className="relative z-[1] ml-auto">
+                        <Avatar name={assignee?.name} size={18} />
+                      </Link>
                     </div>
-                    <div className="text-[13px] leading-snug font-medium text-fg">
+                    {/* Covers the card. */}
+                    <Link
+                      {...toIssue}
+                      className="text-[13px] leading-snug font-medium text-fg after:absolute after:inset-0 after:content-[''] max-md:text-[14px]"
+                    >
                       {issue.title}
-                    </div>
+                    </Link>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <PriorityBadge issue={issue} />
                       {issue.dueDate && <DueBadge date={issue.dueDate} />}
                       {showProject && project && <ProjectBadge project={project} />}
                       <LabelChips labels={labelsOf(issue)} />
                     </div>
-                  </Link>
+                  </div>
                 );
               })}
             </div>

@@ -1,8 +1,7 @@
 import { Bot } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { ConnectedAgent } from "../../../shared/model";
-import { api } from "../../api";
+import { useEffect, useEffectEvent } from "react";
 import { useWorkspace } from "../../sync/use-workspace";
+import { ConnectRow } from "../connect-agent";
 import { Button } from "../ui";
 import { Note, Row, Section, attempt } from "./section";
 
@@ -10,23 +9,16 @@ const onDate = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
 export function AgentsSection() {
-  const { openConnect } = useWorkspace();
-  const [agents, setAgents] = useState<ConnectedAgent[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { openConnect, agents: connected } = useWorkspace();
+  const { agents, error, disconnect } = connected;
 
-  /** Disconnected here. Kept out of every later answer: the store behind it can lag by a minute. */
-  const disconnected = useRef(new Set<string>());
-
+  const load = useEffectEvent(connected.load);
   useEffect(() => {
-    const load = () =>
-      void api.agents().then(
-        (list) => setAgents(list.filter((a) => !disconnected.current.has(a.id))),
-        (e: Error) => setError(e.message),
-      );
     load();
     // Connecting happens in another app or tab: ask again on the way back.
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    const onFocus = () => load();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   return (
@@ -34,9 +26,12 @@ export function AgentsSection() {
       title="Your agents"
       hint="They work as you, in every workspace you belong to."
       action={
-        <Button size="sm" onClick={openConnect}>
-          Connect your agent
-        </Button>
+        // With agents listed, the row under them connects another.
+        !agents?.length && (
+          <Button size="sm" onClick={openConnect}>
+            Connect your agent
+          </Button>
+        )
       }
     >
       {!agents && <Note>{error ?? "Loading…"}</Note>}
@@ -44,21 +39,16 @@ export function AgentsSection() {
       {agents?.map((a) => (
         <Row key={a.id}>
           <Bot className="size-4 shrink-0 text-muted" />
-          <span className="min-w-0 flex-1 truncate">{a.name}</span>
-          <span className="text-[12px] text-faint">Connected {onDate(a.connectedAt)}</span>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={async () => {
-              if (!(await attempt(() => api.disconnectAgent(a.id)))) return;
-              disconnected.current.add(a.id);
-              setAgents((list) => list?.filter((x) => x.id !== a.id) ?? null);
-            }}
-          >
+          <div className="flex min-w-0 flex-1 items-center gap-3 max-md:flex-col max-md:items-start max-md:gap-0">
+            <span className="min-w-0 flex-1 truncate max-md:max-w-full">{a.name}</span>
+            <span className="text-[12px] text-faint">Connected {onDate(a.connectedAt)}</span>
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => void attempt(() => disconnect(a.id))}>
             Disconnect
           </Button>
         </Row>
       ))}
+      {!!agents?.length && <ConnectRow />}
     </Section>
   );
 }

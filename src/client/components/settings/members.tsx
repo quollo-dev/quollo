@@ -93,7 +93,7 @@ export function MembersSection() {
                 title={m.id === me.id ? "Leave workspace" : `Remove ${m.name}`}
                 aria-label={m.id === me.id ? "Leave workspace" : `Remove ${m.name}`}
                 onClick={() => setRemoving(m)}
-                className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-red-500"
+                className="shrink-0 rounded p-1.5 text-faint max-md:-mr-1.5 max-md:p-2.5 hover:bg-hover hover:text-red-500"
               >
                 <X className="size-3.5" />
               </button>
@@ -156,7 +156,7 @@ function Invites(props: { id: string; invites: Invite[]; reload: () => Promise<u
           <span className="flex size-[22px] shrink-0 items-center justify-center text-faint">
             <Link2 className="size-4" />
           </span>
-          <span className="min-w-0 flex-1 truncate text-muted">
+          <span className="min-w-0 flex-1 truncate text-muted max-md:whitespace-normal">
             Invite link · joins as {ROLE_LABEL[i.role]} · {timeLeft(i.expiresAt, now)} left
           </span>
           <CopyButton value={inviteUrl(i.token)} title="Copy invite link" />
@@ -168,14 +168,16 @@ function Invites(props: { id: string; invites: Invite[]; reload: () => Promise<u
               await attempt(() => api.revokeInvite(props.id, i.token));
               await props.reload();
             }}
-            className="shrink-0 rounded p-1.5 text-faint hover:bg-hover hover:text-red-500"
+            className="shrink-0 rounded p-1.5 text-faint max-md:-mr-1.5 max-md:p-2.5 hover:bg-hover hover:text-red-500"
           >
             <X className="size-3.5" />
           </button>
         </Row>
       ))}
-      <Row>
-        <span className="min-w-0 flex-1 text-muted">Invite people with a link</span>
+      <Row className="max-md:flex-wrap max-md:gap-y-1 max-md:py-2.5">
+        <span className="min-w-0 flex-1 text-muted max-md:basis-full">
+          Invite people with a link
+        </span>
         <RoleMenu value={role} onChange={setRole} />
         <Menu<InviteHours>
           placeholder="Expires after…"
@@ -187,7 +189,13 @@ function Invites(props: { id: string; invites: Invite[]; reload: () => Promise<u
             <Picker title="Expires after" label={HOURS_LABEL[hours]} open={open} />
           )}
         />
-        <Button size="sm" variant="primary" disabled={busy} onClick={() => void create()}>
+        <Button
+          size="sm"
+          variant="primary"
+          className="max-md:ml-auto"
+          disabled={busy}
+          onClick={() => void create()}
+        >
           Create link
         </Button>
       </Row>
@@ -214,7 +222,7 @@ function Picker(props: { title: string; label: string; open: () => void }) {
       type="button"
       title={props.title}
       onClick={props.open}
-      className="flex h-7 items-center gap-1 rounded-md px-2 text-[12px] whitespace-nowrap text-muted hover:bg-hover hover:text-fg"
+      className="flex h-7 items-center gap-1 rounded-md px-2 text-[12px] whitespace-nowrap text-muted max-md:-mx-2 max-md:h-9 max-md:text-[13px] hover:bg-hover hover:text-fg"
     >
       {props.label}
       <ChevronDown className="size-3 text-faint" />

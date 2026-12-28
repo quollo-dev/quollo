@@ -31,7 +31,7 @@ export const buttonClass = (
   cx(
     "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium transition-colors outline-none",
     "focus-visible:ring-2 focus-visible:ring-accent/60 disabled:pointer-events-none disabled:opacity-40",
-    size === "sm" ? "h-7 px-2 text-xs" : "h-8 px-3 text-[13px]",
+    size === "sm" ? "h-7 px-2 text-xs max-md:h-8 max-md:px-3" : "h-8 px-3 text-[13px]",
     variant === "primary" && "bg-accent text-white shadow-sm hover:bg-accent-hover",
     variant === "secondary" && "border border-line bg-raised text-fg hover:bg-hover",
     variant === "ghost" && "text-muted hover:bg-hover hover:text-fg",
@@ -101,9 +101,10 @@ export function Toggle(props: { checked: boolean; onChange: (on: boolean) => voi
   );
 }
 
+/** A key, in a shortcut hint. Not on phones, which have no keyboard to press it on. */
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-line bg-raised px-1 font-sans text-[10px] font-medium text-muted">
+    <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-line bg-raised px-1 font-sans text-[10px] font-medium text-muted max-md:hidden">
       {children}
     </kbd>
   );

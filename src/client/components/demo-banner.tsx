@@ -5,7 +5,7 @@ import { buttonClass, cx } from "./ui";
 export function DemoBanner() {
   return (
     <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-1.5 text-[13px]">
-      <p className="min-w-0 flex-1 truncate">
+      <p className="min-w-0 flex-1 truncate max-md:whitespace-normal">
         <span className="font-medium">You're in a demo.</span>{" "}
         <span className="text-muted">Only you can see it, and it's deleted after 24 hours.</span>
       </p>

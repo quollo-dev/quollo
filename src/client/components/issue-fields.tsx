@@ -38,7 +38,7 @@ export function Chip(props: {
       disabled={props.disabled}
       onClick={props.onClick}
       className={cx(
-        "inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-xs text-fg transition-colors",
+        "inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-xs text-fg transition-colors max-md:h-8 max-md:px-2.5",
         "hover:bg-hover disabled:cursor-default disabled:hover:bg-transparent",
         props.className,
       )}
@@ -61,7 +61,7 @@ export function IconButton(props: {
       title={props.title}
       disabled={props.disabled}
       onClick={props.onClick}
-      className="inline-flex size-6 items-center justify-center rounded hover:bg-hover disabled:hover:bg-transparent"
+      className="inline-flex size-6 items-center justify-center rounded pointer-coarse:size-8 hover:bg-hover disabled:hover:bg-transparent"
     >
       {props.children}
     </button>
@@ -230,7 +230,7 @@ export function DueDateChip(props: {
   return (
     <label
       className={cx(
-        "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2 text-xs hover:bg-hover",
+        "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2 text-xs max-md:h-8 max-md:px-2.5 hover:bg-hover",
         due?.overdue ? "text-red-400" : "text-fg",
         props.disabled && "pointer-events-none",
       )}

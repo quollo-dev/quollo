@@ -1,44 +1,100 @@
 import { ArrowRight, X } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { useWorkspace } from "../sync/use-workspace";
 import { Overlay } from "./create-issue";
+import { Row } from "./settings/section";
 import { Button, CopyButton, cx } from "./ui";
 
 const DISMISSED_KEY = "quollo:connect-banner-dismissed";
+const PITCH = "Let your agent work your issues.";
+const PITCH_DETAIL = "Connect over MCP, free with your account.";
 
-/** The strip above the app that points at the MCP server, until dismissed in this browser. */
-export function ConnectBanner({ onConnect }: { onConnect: () => void }) {
+/**
+ * The strip above the app that points at the MCP server, for someone with no agent connected yet,
+ * until dismissed in this browser.
+ */
+export function ConnectBanner() {
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) !== null);
   if (dismissed) return null;
   return (
+    <UndismissedBanner
+      onDismiss={() => {
+        localStorage.setItem(DISMISSED_KEY, "1");
+        setDismissed(true);
+      }}
+    />
+  );
+}
+
+/** Its own component, so a dismissed banner never asks for the agents. */
+function UndismissedBanner({ onDismiss }: { onDismiss: () => void }) {
+  const { agents, openConnect } = useWorkspace();
+  const hasAgent = !!agents.agents?.length;
+
+  const load = useEffectEvent(agents.load);
+  useEffect(() => {
+    if (hasAgent) return;
+    load();
+    // Connecting happens in another app or tab: ask again on the way back.
+    const onFocus = () => load();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [hasAgent]);
+
+  // Not while the list is still loading: it would flash for someone who has one.
+  if (!agents.agents || hasAgent) return null;
+  return (
     <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-1.5 text-[13px]">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span className="truncate font-medium">Let your agent work your issues.</span>
-        <img
-          src="/agent-logos.svg"
-          alt="Claude, ChatGPT, Codex, Antigravity, Grok Build and Pi"
-          width={182}
-          height={53}
-          className="-my-1 h-8 w-auto shrink-0"
-        />
-        <span className="hidden truncate text-muted md:inline">
-          Connect over MCP, free with your account.
-        </span>
+        <span className="truncate font-medium">{PITCH}</span>
+        <AgentLogos className="max-md:hidden" />
+        <span className="hidden truncate text-muted md:inline">{PITCH_DETAIL}</span>
       </div>
-      <Button size="sm" className="rounded-full! px-3" onClick={onConnect}>
-        Connect <ArrowRight className="size-3.5" />
-      </Button>
+      <ConnectButton onClick={openConnect} />
       <button
         type="button"
         aria-label="Dismiss"
-        className="shrink-0 rounded p-1 text-faint hover:bg-hover hover:text-fg"
-        onClick={() => {
-          localStorage.setItem(DISMISSED_KEY, "1");
-          setDismissed(true);
-        }}
+        className="shrink-0 rounded p-1 text-faint max-md:-mr-2 max-md:p-2 hover:bg-hover hover:text-fg"
+        onClick={onDismiss}
       >
         <X className="size-4" />
       </button>
     </div>
+  );
+}
+
+/** The banner's line as the last row of the connected agents, for adding another. */
+export function ConnectRow() {
+  const { openConnect } = useWorkspace();
+  return (
+    <Row>
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium max-md:whitespace-normal">{PITCH}</p>
+        <p className="truncate text-[12px] text-muted max-md:whitespace-normal">{PITCH_DETAIL}</p>
+      </div>
+      <AgentLogos className="max-md:hidden" />
+      <ConnectButton onClick={openConnect} />
+    </Row>
+  );
+}
+
+function AgentLogos({ className }: { className?: string }) {
+  return (
+    <img
+      src="/agent-logos.svg"
+      alt="Claude, ChatGPT, Codex, Antigravity, Grok Build and Pi"
+      width={182}
+      height={53}
+      className={cx("-my-1 h-8 w-auto shrink-0", className)}
+    />
+  );
+}
+
+function ConnectButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button size="sm" className="rounded-full! px-3" onClick={onClick}>
+      Connect <ArrowRight className="size-3.5" />
+    </Button>
   );
 }
 

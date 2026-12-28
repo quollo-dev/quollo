@@ -5,7 +5,7 @@ import { LABEL_COLORS, type Label } from "../../../shared/model";
 import { useWorkspace } from "../../sync/use-workspace";
 import { ConfirmDialog } from "../confirm";
 import { LabelDot } from "../issue-fields";
-import { useOutsideClose, usePlaceBelow } from "../menu";
+import { SheetBackdrop, popoverClass, useOutsideClose, usePlaceBelow } from "../menu";
 import { reportFailure } from "../toast";
 import { cx } from "../ui";
 import { DeleteButton, EditableName, Note, Row, Section } from "./section";
@@ -102,31 +102,37 @@ function Swatches(props: {
   usePlaceBelow(panel, props.rect, "start", setPos);
   useOutsideClose([panel], props.onClose);
   return (
-    <div
-      ref={panel}
-      style={pos}
-      onKeyDown={(e) => e.key === "Escape" && props.onClose()}
-      className="fixed z-50 flex gap-1 rounded-lg border border-line bg-raised p-1.5 shadow-xl shadow-black/30 animate-in"
-    >
-      {LABEL_COLORS.map((color) => (
-        <button
-          key={color}
-          type="button"
-          autoFocus={color === props.value}
-          aria-label={color}
-          aria-pressed={color === props.value}
-          onClick={() => {
-            if (color !== props.value) props.onPick(color);
-            props.onClose();
-          }}
-          className={cx(
-            "flex size-6 items-center justify-center rounded outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent/60",
-            color === props.value && "bg-hover",
-          )}
-        >
-          <LabelDot color={color} size={14} />
-        </button>
-      ))}
-    </div>
+    <>
+      <SheetBackdrop onClose={props.onClose} />
+      <div
+        ref={panel}
+        style={pos}
+        onKeyDown={(e) => e.key === "Escape" && props.onClose()}
+        className={cx(
+          popoverClass,
+          "flex gap-1 p-1.5 max-md:flex-row! max-md:justify-around max-md:px-3 max-md:pt-4 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]!",
+        )}
+      >
+        {LABEL_COLORS.map((color) => (
+          <button
+            key={color}
+            type="button"
+            autoFocus={color === props.value}
+            aria-label={color}
+            aria-pressed={color === props.value}
+            onClick={() => {
+              if (color !== props.value) props.onPick(color);
+              props.onClose();
+            }}
+            className={cx(
+              "flex size-6 items-center justify-center rounded outline-none max-md:size-10 hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent/60",
+              color === props.value && "bg-hover",
+            )}
+          >
+            <LabelDot color={color} size={14} />
+          </button>
+        ))}
+      </div>
+    </>
   );
 }

@@ -130,7 +130,8 @@ export function CreateIssueDialog({
           <button
             type="button"
             onClick={onClose}
-            className="ml-auto rounded p-1 text-faint hover:bg-hover hover:text-fg"
+            aria-label="Close"
+            className="ml-auto rounded p-1 text-faint max-md:-mr-2 max-md:p-2 hover:bg-hover hover:text-fg"
           >
             <X className="size-4" />
           </button>
@@ -181,7 +182,7 @@ export function CreateIssueDialog({
           </label>
           <Button type="submit" variant="primary" disabled={!title.trim()}>
             Create issue
-            <span className="ml-1 flex gap-0.5 opacity-70">
+            <span className="ml-1 flex gap-0.5 opacity-70 max-md:hidden">
               <Kbd>{MOD}</Kbd>
               <Kbd>↵</Kbd>
             </span>
@@ -203,14 +204,15 @@ export function Overlay({
 }) {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/50 px-4 pt-[12vh] backdrop-blur-[2px]"
+      data-overlay
+      className="fixed inset-0 z-40 flex items-start justify-center bg-black/50 px-4 pt-[12vh] backdrop-blur-[2px] max-md:cursor-pointer max-md:overflow-y-auto max-md:px-3 max-md:pt-3 max-md:pb-[calc(var(--keyboard,0px)+0.75rem)]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         className={cx(
-          "w-full overflow-hidden rounded-xl border border-line bg-raised shadow-2xl shadow-black/40 animate-in",
+          "w-full overflow-hidden rounded-xl border border-line bg-raised shadow-2xl shadow-black/40 animate-in max-md:cursor-auto",
           wide ? "max-w-2xl" : "max-w-xl",
         )}
       >
